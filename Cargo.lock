@@ -569,6 +569,9 @@ dependencies = [
 [[package]]
 name = "iddqd-btree"
 version = "0.1.0"
+dependencies = [
+ "allocator-api2",
+]
 
 [[package]]
 name = "iddqd-extended-examples"

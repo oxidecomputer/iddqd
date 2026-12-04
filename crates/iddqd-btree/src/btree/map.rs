@@ -3,7 +3,7 @@ use core::cmp::Ordering;
 use core::error::Error;
 use core::fmt::{self, Debug};
 use core::hash::{Hash, Hasher};
-use core::iter::{FusedIterator, TrustedLen};
+use core::iter::FusedIterator;
 use core::marker::PhantomData;
 use core::mem::{self, ManuallyDrop};
 use core::ops::{Bound, Index, RangeBounds};
@@ -16,14 +16,12 @@ use super::node::ForceResult::*;
 use super::node::{self, Handle, NodeRef, Root, marker};
 use super::search::SearchBound;
 use super::search::SearchResult::*;
-use super::set_val::SetValZST;
 use crate::alloc::{AllocatorClone, Global};
 use crate::vec::Vec;
 
 mod entry;
 
 use Entry::*;
-#[stable(feature = "rust1", since = "1.0.0")]
 pub use entry::{Entry, OccupiedEntry, OccupiedError, VacantEntry};
 
 /// Minimum number of elements in a node that is not a root.
@@ -60,7 +58,7 @@ pub(super) const MIN_LEN: usize = node::MIN_LEN_AFTER_SPLIT;
 /// # Examples
 ///
 /// ```
-/// use std::collections::BTreeMap;
+/// use iddqd_btree::BTreeMap;
 ///
 /// // type inference lets us omit an explicit type signature (which
 /// // would be `BTreeMap<&str, &str>` in this example).
@@ -102,7 +100,7 @@ pub(super) const MIN_LEN: usize = node::MIN_LEN_AFTER_SPLIT;
 /// A `BTreeMap` with a known list of items can be initialized from an array:
 ///
 /// ```
-/// use std::collections::BTreeMap;
+/// use iddqd_btree::BTreeMap;
 ///
 /// let solar_distance = BTreeMap::from([
 ///     ("Mercury", 0.4),
@@ -120,7 +118,7 @@ pub(super) const MIN_LEN: usize = node::MIN_LEN_AFTER_SPLIT;
 /// [`Entry API`]: BTreeMap::entry
 ///
 /// ```
-/// use std::collections::BTreeMap;
+/// use iddqd_btree::BTreeMap;
 ///
 /// // type inference lets us omit an explicit type signature (which
 /// // would be `BTreeMap<&str, u8>` in this example).
@@ -183,13 +181,10 @@ pub(super) const MIN_LEN: usize = node::MIN_LEN_AFTER_SPLIT;
 /// [total order]: https://en.wikipedia.org/wiki/Total_order
 /// [`Cell`]: core::cell::Cell
 /// [`RefCell`]: core::cell::RefCell
-#[stable(feature = "rust1", since = "1.0.0")]
-#[cfg_attr(not(test), rustc_diagnostic_item = "BTreeMap")]
-#[rustc_insignificant_dtor]
 pub struct BTreeMap<
     K,
     V,
-    #[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")] A: AllocatorClone = Global,
+    A: AllocatorClone = Global,
 > {
     root: Option<Root<K, V>>,
     length: usize,
@@ -202,8 +197,7 @@ pub struct BTreeMap<
     _marker: PhantomData<crate::boxed::Box<(K, V), A>>,
 }
 
-#[stable(feature = "btree_drop", since = "1.7.0")]
-unsafe impl<#[may_dangle] K, #[may_dangle] V, A: AllocatorClone> Drop for BTreeMap<K, V, A> {
+impl<K, V, A: AllocatorClone> Drop for BTreeMap<K, V, A> {
     fn drop(&mut self) {
         // ignore-tidy-undocumented-unsafe
         drop(unsafe { ptr::read(self) }.into_iter())
@@ -214,7 +208,6 @@ unsafe impl<#[may_dangle] K, #[may_dangle] V, A: AllocatorClone> Drop for BTreeM
 // (The bounds of the automatic `UnwindSafe` implementation have been like this since Rust 1.50.)
 // Maybe we can fix it nonetheless with a crater run, or if the `UnwindSafe`
 // traits are deprecated, or disarmed (no longer causing hard errors) in the future.
-#[stable(feature = "btree_unwindsafe", since = "1.64.0")]
 impl<K, V, A: AllocatorClone> core::panic::UnwindSafe for BTreeMap<K, V, A>
 where
     A: core::panic::UnwindSafe,
@@ -223,7 +216,6 @@ where
 {
 }
 
-#[stable(feature = "rust1", since = "1.0.0")]
 impl<K: Clone, V: Clone, A: AllocatorClone> Clone for BTreeMap<K, V, A> {
     fn clone(&self) -> BTreeMap<K, V, A> {
         fn clone_subtree<'a, K: Clone, V: Clone, A: AllocatorClone>(
@@ -311,57 +303,6 @@ impl<K: Clone, V: Clone, A: AllocatorClone> Clone for BTreeMap<K, V, A> {
 }
 
 // Internal functionality for `BTreeSet`.
-impl<K, A: AllocatorClone> BTreeMap<K, SetValZST, A> {
-    pub(super) fn replace(&mut self, key: K) -> Option<K>
-    where
-        K: Ord,
-    {
-        let (map, dormant_map) = DormantMutRef::new(self);
-        let root_node =
-            map.root.get_or_insert_with(|| Root::new((*map.alloc).clone())).borrow_mut();
-        match root_node.search_tree::<K>(&key) {
-            Found(mut kv) => Some(mem::replace(kv.key_mut(), key)),
-            GoDown(handle) => {
-                VacantEntry {
-                    key,
-                    handle: Some(handle),
-                    dormant_map,
-                    alloc: (*map.alloc).clone(),
-                    _marker: PhantomData,
-                }
-                .insert(SetValZST);
-                None
-            }
-        }
-    }
-
-    pub(super) fn get_or_insert_with<Q: ?Sized, F>(&mut self, q: &Q, f: F) -> &K
-    where
-        K: Borrow<Q> + Ord,
-        Q: Ord,
-        F: FnOnce(&Q) -> K,
-    {
-        let (map, dormant_map) = DormantMutRef::new(self);
-        let root_node =
-            map.root.get_or_insert_with(|| Root::new((*map.alloc).clone())).borrow_mut();
-        match root_node.search_tree(q) {
-            Found(handle) => handle.into_kv_mut().0,
-            GoDown(handle) => {
-                let key = f(q);
-                assert!(*key.borrow() == *q, "new value is not equal");
-                VacantEntry {
-                    key,
-                    handle: Some(handle),
-                    dormant_map,
-                    alloc: (*map.alloc).clone(),
-                    _marker: PhantomData,
-                }
-                .insert_entry(SetValZST)
-                .into_key()
-            }
-        }
-    }
-}
 
 /// An iterator over the entries of a `BTreeMap`.
 ///
@@ -370,25 +311,22 @@ impl<K, A: AllocatorClone> BTreeMap<K, SetValZST, A> {
 ///
 /// [`iter`]: BTreeMap::iter
 #[must_use = "iterators are lazy and do nothing unless consumed"]
-#[stable(feature = "rust1", since = "1.0.0")]
 pub struct Iter<'a, K: 'a, V: 'a> {
     range: LazyLeafRange<marker::Immut<'a>, K, V>,
     length: usize,
 }
 
-#[stable(feature = "collection_debug", since = "1.17.0")]
 impl<K: fmt::Debug, V: fmt::Debug> fmt::Debug for Iter<'_, K, V> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list().entries(self.clone()).finish()
     }
 }
 
-#[stable(feature = "default_iters", since = "1.70.0")]
 impl<'a, K: 'a, V: 'a> Default for Iter<'a, K, V> {
     /// Creates an empty `btree_map::Iter`.
     ///
     /// ```
-    /// # use std::collections::btree_map;
+    /// # use iddqd_btree::btree_map;
     /// let iter: btree_map::Iter<'_, u8, u8> = Default::default();
     /// assert_eq!(iter.len(), 0);
     /// ```
@@ -404,7 +342,6 @@ impl<'a, K: 'a, V: 'a> Default for Iter<'a, K, V> {
 ///
 /// [`iter_mut`]: BTreeMap::iter_mut
 #[must_use = "iterators are lazy and do nothing unless consumed"]
-#[stable(feature = "rust1", since = "1.0.0")]
 pub struct IterMut<'a, K: 'a, V: 'a> {
     range: LazyLeafRange<marker::ValMut<'a>, K, V>,
     length: usize,
@@ -413,7 +350,6 @@ pub struct IterMut<'a, K: 'a, V: 'a> {
     _marker: PhantomData<&'a mut (K, V)>,
 }
 
-#[stable(feature = "collection_debug", since = "1.17.0")]
 impl<K: fmt::Debug, V: fmt::Debug> fmt::Debug for IterMut<'_, K, V> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let range = Iter { range: self.range.reborrow(), length: self.length };
@@ -421,12 +357,11 @@ impl<K: fmt::Debug, V: fmt::Debug> fmt::Debug for IterMut<'_, K, V> {
     }
 }
 
-#[stable(feature = "default_iters", since = "1.70.0")]
 impl<'a, K: 'a, V: 'a> Default for IterMut<'a, K, V> {
     /// Creates an empty `btree_map::IterMut`.
     ///
     /// ```
-    /// # use std::collections::btree_map;
+    /// # use iddqd_btree::btree_map;
     /// let iter: btree_map::IterMut<'_, u8, u8> = Default::default();
     /// assert_eq!(iter.len(), 0);
     /// ```
@@ -441,12 +376,10 @@ impl<'a, K: 'a, V: 'a> Default for IterMut<'a, K, V> {
 /// (provided by the [`IntoIterator`] trait). See its documentation for more.
 ///
 /// [`into_iter`]: IntoIterator::into_iter
-#[stable(feature = "rust1", since = "1.0.0")]
-#[rustc_insignificant_dtor]
 pub struct IntoIter<
     K,
     V,
-    #[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")] A: AllocatorClone = Global,
+    A: AllocatorClone = Global,
 > {
     range: LazyLeafRange<marker::Dying, K, V>,
     length: usize,
@@ -462,14 +395,12 @@ impl<K, V, A: AllocatorClone> IntoIter<K, V, A> {
     }
 }
 
-#[stable(feature = "collection_debug", since = "1.17.0")]
 impl<K: Debug, V: Debug, A: AllocatorClone> Debug for IntoIter<K, V, A> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list().entries(self.iter()).finish()
     }
 }
 
-#[stable(feature = "default_iters", since = "1.70.0")]
 impl<K, V, A> Default for IntoIter<K, V, A>
 where
     A: AllocatorClone + Default,
@@ -477,7 +408,7 @@ where
     /// Creates an empty `btree_map::IntoIter`.
     ///
     /// ```
-    /// # use std::collections::btree_map;
+    /// # use iddqd_btree::btree_map;
     /// let iter: btree_map::IntoIter<u8, u8> = Default::default();
     /// assert_eq!(iter.len(), 0);
     /// ```
@@ -493,12 +424,10 @@ where
 ///
 /// [`keys`]: BTreeMap::keys
 #[must_use = "iterators are lazy and do nothing unless consumed"]
-#[stable(feature = "rust1", since = "1.0.0")]
 pub struct Keys<'a, K, V> {
     inner: Iter<'a, K, V>,
 }
 
-#[stable(feature = "collection_debug", since = "1.17.0")]
 impl<K: fmt::Debug, V> fmt::Debug for Keys<'_, K, V> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list().entries(self.clone()).finish()
@@ -512,12 +441,10 @@ impl<K: fmt::Debug, V> fmt::Debug for Keys<'_, K, V> {
 ///
 /// [`values`]: BTreeMap::values
 #[must_use = "iterators are lazy and do nothing unless consumed"]
-#[stable(feature = "rust1", since = "1.0.0")]
 pub struct Values<'a, K, V> {
     inner: Iter<'a, K, V>,
 }
 
-#[stable(feature = "collection_debug", since = "1.17.0")]
 impl<K, V: fmt::Debug> fmt::Debug for Values<'_, K, V> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list().entries(self.clone()).finish()
@@ -531,12 +458,10 @@ impl<K, V: fmt::Debug> fmt::Debug for Values<'_, K, V> {
 ///
 /// [`values_mut`]: BTreeMap::values_mut
 #[must_use = "iterators are lazy and do nothing unless consumed"]
-#[stable(feature = "map_values_mut", since = "1.10.0")]
 pub struct ValuesMut<'a, K, V> {
     inner: IterMut<'a, K, V>,
 }
 
-#[stable(feature = "map_values_mut", since = "1.10.0")]
 impl<K, V: fmt::Debug> fmt::Debug for ValuesMut<'_, K, V> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list().entries(self.inner.iter().map(|(_, val)| val)).finish()
@@ -550,16 +475,14 @@ impl<K, V: fmt::Debug> fmt::Debug for ValuesMut<'_, K, V> {
 ///
 /// [`into_keys`]: BTreeMap::into_keys
 #[must_use = "iterators are lazy and do nothing unless consumed"]
-#[stable(feature = "map_into_keys_values", since = "1.54.0")]
 pub struct IntoKeys<
     K,
     V,
-    #[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")] A: AllocatorClone = Global,
+    A: AllocatorClone = Global,
 > {
     inner: IntoIter<K, V, A>,
 }
 
-#[stable(feature = "map_into_keys_values", since = "1.54.0")]
 impl<K: fmt::Debug, V, A: AllocatorClone> fmt::Debug for IntoKeys<K, V, A> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list().entries(self.inner.iter().map(|(key, _)| key)).finish()
@@ -573,16 +496,14 @@ impl<K: fmt::Debug, V, A: AllocatorClone> fmt::Debug for IntoKeys<K, V, A> {
 ///
 /// [`into_values`]: BTreeMap::into_values
 #[must_use = "iterators are lazy and do nothing unless consumed"]
-#[stable(feature = "map_into_keys_values", since = "1.54.0")]
 pub struct IntoValues<
     K,
     V,
-    #[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")] A: AllocatorClone = Global,
+    A: AllocatorClone = Global,
 > {
     inner: IntoIter<K, V, A>,
 }
 
-#[stable(feature = "map_into_keys_values", since = "1.54.0")]
 impl<K, V: fmt::Debug, A: AllocatorClone> fmt::Debug for IntoValues<K, V, A> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list().entries(self.inner.iter().map(|(_, val)| val)).finish()
@@ -596,12 +517,10 @@ impl<K, V: fmt::Debug, A: AllocatorClone> fmt::Debug for IntoValues<K, V, A> {
 ///
 /// [`range`]: BTreeMap::range
 #[must_use = "iterators are lazy and do nothing unless consumed"]
-#[stable(feature = "btree_range", since = "1.17.0")]
 pub struct Range<'a, K: 'a, V: 'a> {
     inner: LeafRange<marker::Immut<'a>, K, V>,
 }
 
-#[stable(feature = "collection_debug", since = "1.17.0")]
 impl<K: fmt::Debug, V: fmt::Debug> fmt::Debug for Range<'_, K, V> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list().entries(self.clone()).finish()
@@ -615,7 +534,6 @@ impl<K: fmt::Debug, V: fmt::Debug> fmt::Debug for Range<'_, K, V> {
 ///
 /// [`range_mut`]: BTreeMap::range_mut
 #[must_use = "iterators are lazy and do nothing unless consumed"]
-#[stable(feature = "btree_range", since = "1.17.0")]
 pub struct RangeMut<'a, K: 'a, V: 'a> {
     inner: LeafRange<marker::ValMut<'a>, K, V>,
 
@@ -623,7 +541,6 @@ pub struct RangeMut<'a, K: 'a, V: 'a> {
     _marker: PhantomData<&'a mut (K, V)>,
 }
 
-#[stable(feature = "collection_debug", since = "1.17.0")]
 impl<K: fmt::Debug, V: fmt::Debug> fmt::Debug for RangeMut<'_, K, V> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let range = Range { inner: self.inner.reborrow() };
@@ -639,15 +556,13 @@ impl<K, V> BTreeMap<K, V> {
     /// # Examples
     ///
     /// ```
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     ///
     /// let mut map = BTreeMap::new();
     ///
     /// // entries can now be inserted into the empty map
     /// map.insert(1, "a");
     /// ```
-    #[stable(feature = "rust1", since = "1.0.0")]
-    #[rustc_const_stable(feature = "const_btree_new", since = "1.66.0")]
     #[inline]
     #[must_use]
     pub const fn new() -> BTreeMap<K, V> {
@@ -661,14 +576,13 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     ///
     /// let mut a = BTreeMap::new();
     /// a.insert(1, "a");
     /// a.clear();
     /// assert!(a.is_empty());
     /// ```
-    #[stable(feature = "rust1", since = "1.0.0")]
     pub fn clear(&mut self) {
         // avoid moving the allocator
         drop(BTreeMap {
@@ -684,14 +598,11 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// # #![feature(btreemap_alloc)]
-    ///
-    /// use std::collections::BTreeMap;
-    /// use std::alloc::Global;
+    /// use iddqd_btree::BTreeMap;
+    /// use allocator_api2::alloc::Global;
     ///
     /// let map: BTreeMap<i32, i32> = BTreeMap::new_in(Global);
     /// ```
-    #[unstable(feature = "btreemap_alloc", issue = "163177")]
     #[must_use]
     pub const fn new_in(alloc: A) -> BTreeMap<K, V, A> {
         BTreeMap { root: None, length: 0, alloc: ManuallyDrop::new(alloc), _marker: PhantomData }
@@ -707,14 +618,13 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     ///
     /// let mut map = BTreeMap::new();
     /// map.insert(1, "a");
     /// assert_eq!(map.get(&1), Some(&"a"));
     /// assert_eq!(map.get(&2), None);
     /// ```
-    #[stable(feature = "rust1", since = "1.0.0")]
     pub fn get<Q: ?Sized>(&self, key: &Q) -> Option<&V>
     where
         K: Borrow<Q> + Ord,
@@ -740,7 +650,7 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     ///
     /// ```
     /// use std::cmp::Ordering;
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     ///
     /// #[derive(Clone, Copy, Debug)]
     /// struct S {
@@ -780,7 +690,6 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// assert_eq!(map.get_key_value(&j_b), Some((&j_a, &"Paris"))); // the notable case
     /// assert_eq!(map.get_key_value(&p), None);
     /// ```
-    #[stable(feature = "map_get_key_value", since = "1.40.0")]
     pub fn get_key_value<Q: ?Sized>(&self, k: &Q) -> Option<(&K, &V)>
     where
         K: Borrow<Q> + Ord,
@@ -799,7 +708,7 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     ///
     /// let mut map = BTreeMap::new();
     /// assert_eq!(map.first_key_value(), None);
@@ -807,7 +716,6 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// map.insert(2, "a");
     /// assert_eq!(map.first_key_value(), Some((&1, &"b")));
     /// ```
-    #[stable(feature = "map_first_last", since = "1.66.0")]
     pub fn first_key_value(&self) -> Option<(&K, &V)>
     where
         K: Ord,
@@ -822,7 +730,7 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     ///
     /// let mut map = BTreeMap::new();
     /// map.insert(1, "a");
@@ -835,7 +743,6 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// assert_eq!(*map.get(&1).unwrap(), "first");
     /// assert_eq!(*map.get(&2).unwrap(), "b");
     /// ```
-    #[stable(feature = "map_first_last", since = "1.66.0")]
     pub fn first_entry(&mut self) -> Option<OccupiedEntry<'_, K, V, A>>
     where
         K: Ord,
@@ -859,7 +766,7 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// Draining elements in ascending order, while keeping a usable map each iteration.
     ///
     /// ```
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     ///
     /// let mut map = BTreeMap::new();
     /// map.insert(1, "a");
@@ -869,7 +776,6 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// }
     /// assert!(map.is_empty());
     /// ```
-    #[stable(feature = "map_first_last", since = "1.66.0")]
     pub fn pop_first(&mut self) -> Option<(K, V)>
     where
         K: Ord,
@@ -883,14 +789,13 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     ///
     /// let mut map = BTreeMap::new();
     /// map.insert(1, "b");
     /// map.insert(2, "a");
     /// assert_eq!(map.last_key_value(), Some((&2, &"a")));
     /// ```
-    #[stable(feature = "map_first_last", since = "1.66.0")]
     pub fn last_key_value(&self) -> Option<(&K, &V)>
     where
         K: Ord,
@@ -905,7 +810,7 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     ///
     /// let mut map = BTreeMap::new();
     /// map.insert(1, "a");
@@ -918,7 +823,6 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// assert_eq!(*map.get(&1).unwrap(), "a");
     /// assert_eq!(*map.get(&2).unwrap(), "last");
     /// ```
-    #[stable(feature = "map_first_last", since = "1.66.0")]
     pub fn last_entry(&mut self) -> Option<OccupiedEntry<'_, K, V, A>>
     where
         K: Ord,
@@ -942,7 +846,7 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// Draining elements in descending order, while keeping a usable map each iteration.
     ///
     /// ```
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     ///
     /// let mut map = BTreeMap::new();
     /// map.insert(1, "a");
@@ -952,7 +856,6 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// }
     /// assert!(map.is_empty());
     /// ```
-    #[stable(feature = "map_first_last", since = "1.66.0")]
     pub fn pop_last(&mut self) -> Option<(K, V)>
     where
         K: Ord,
@@ -968,15 +871,13 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     ///
     /// let mut map = BTreeMap::new();
     /// map.insert(1, "a");
     /// assert_eq!(map.contains_key(&1), true);
     /// assert_eq!(map.contains_key(&2), false);
     /// ```
-    #[stable(feature = "rust1", since = "1.0.0")]
-    #[cfg_attr(not(test), rustc_diagnostic_item = "btreemap_contains_key")]
     pub fn contains_key<Q: ?Sized>(&self, key: &Q) -> bool
     where
         K: Borrow<Q> + Ord,
@@ -993,7 +894,7 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     ///
     /// let mut map = BTreeMap::new();
     /// map.insert(1, "a");
@@ -1003,7 +904,6 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// assert_eq!(map[&1], "b");
     /// ```
     // See `get` for implementation notes, this is basically a copy-paste with mut's added
-    #[stable(feature = "rust1", since = "1.0.0")]
     pub fn get_mut<Q: ?Sized>(&mut self, key: &Q) -> Option<&mut V>
     where
         K: Borrow<Q> + Ord,
@@ -1030,7 +930,7 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     ///
     /// let mut map = BTreeMap::new();
     /// assert_eq!(map.insert(37, "a"), None);
@@ -1040,9 +940,6 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// assert_eq!(map.insert(37, "c"), Some("b"));
     /// assert_eq!(map[&37], "c");
     /// ```
-    #[stable(feature = "rust1", since = "1.0.0")]
-    #[rustc_confusables("push", "put", "set")]
-    #[cfg_attr(not(test), rustc_diagnostic_item = "btreemap_insert")]
     pub fn insert(&mut self, key: K, value: V) -> Option<V>
     where
         K: Ord,
@@ -1065,9 +962,8 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// #![feature(map_try_insert)]
     ///
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     ///
     /// let mut map = BTreeMap::new();
     /// assert_eq!(map.try_insert(37, "a").unwrap(), &"a");
@@ -1078,7 +974,6 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// assert_eq!(err.key, 37);
     /// assert_eq!(err.value, "b");
     /// ```
-    #[unstable(feature = "map_try_insert", issue = "82766")]
     pub fn try_insert(&mut self, key: K, value: V) -> Result<&mut V, OccupiedError<'_, K, V, A>>
     where
         K: Ord,
@@ -1118,15 +1013,13 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     ///
     /// let mut map = BTreeMap::new();
     /// map.insert(1, "a");
     /// assert_eq!(map.remove(&1), Some("a"));
     /// assert_eq!(map.remove(&1), None);
     /// ```
-    #[stable(feature = "rust1", since = "1.0.0")]
-    #[rustc_confusables("delete", "take")]
     pub fn remove<Q: ?Sized>(&mut self, key: &Q) -> Option<V>
     where
         K: Borrow<Q> + Ord,
@@ -1144,14 +1037,13 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     ///
     /// let mut map = BTreeMap::new();
     /// map.insert(1, "a");
     /// assert_eq!(map.remove_entry(&1), Some((1, "a")));
     /// assert_eq!(map.remove_entry(&1), None);
     /// ```
-    #[stable(feature = "btreemap_remove_entry", since = "1.45.0")]
     pub fn remove_entry<Q: ?Sized>(&mut self, key: &Q) -> Option<(K, V)>
     where
         K: Borrow<Q> + Ord,
@@ -1181,7 +1073,7 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     ///
     /// let mut map: BTreeMap<i32, i32> = (0..8).map(|x| (x, x*10)).collect();
     /// // Keep only the elements with even-numbered keys.
@@ -1189,7 +1081,6 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// assert!(map.into_iter().eq(vec![(0, 0), (2, 20), (4, 40), (6, 60)]));
     /// ```
     #[inline]
-    #[stable(feature = "btree_retain", since = "1.53.0")]
     pub fn retain<F>(&mut self, mut f: F)
     where
         K: Ord,
@@ -1210,7 +1101,7 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     ///
     /// let mut a = BTreeMap::new();
     /// a.insert(1, "a");
@@ -1233,7 +1124,6 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// assert_eq!(a[&4], "e");
     /// assert_eq!(a[&5], "f");
     /// ```
-    #[stable(feature = "btree_append", since = "1.11.0")]
     pub fn append(&mut self, other: &mut Self)
     where
         K: Ord,
@@ -1262,8 +1152,7 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// #![feature(btree_merge)]
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     ///
     /// let mut a = BTreeMap::new();
     /// a.insert(1, String::from("a"));
@@ -1288,7 +1177,6 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// assert_eq!(a[&4], "e");
     /// assert_eq!(a[&5], "f");
     /// ```
-    #[unstable(feature = "btree_merge", issue = "152152")]
     pub fn merge(&mut self, mut other: Self, mut conflict: impl FnMut(&K, V, V) -> V)
     where
         K: Ord,
@@ -1414,7 +1302,7 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     /// use std::ops::Bound::Included;
     ///
     /// let mut map = BTreeMap::new();
@@ -1426,7 +1314,6 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// }
     /// assert_eq!(Some((&5, &"b")), map.range(4..).next());
     /// ```
-    #[stable(feature = "btree_range", since = "1.17.0")]
     pub fn range<T: ?Sized, R>(&self, range: R) -> Range<'_, K, V>
     where
         T: Ord,
@@ -1455,7 +1342,7 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     ///
     /// let mut map: BTreeMap<&str, i32> =
     ///     [("Alice", 0), ("Bob", 0), ("Carol", 0), ("Cheryl", 0)].into();
@@ -1466,7 +1353,6 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     ///     println!("{name} => {balance}");
     /// }
     /// ```
-    #[stable(feature = "btree_range", since = "1.17.0")]
     pub fn range_mut<T: ?Sized, R>(&mut self, range: R) -> RangeMut<'_, K, V>
     where
         T: Ord,
@@ -1485,7 +1371,7 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     ///
     /// let mut count: BTreeMap<&str, usize> = BTreeMap::new();
     ///
@@ -1498,7 +1384,6 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// assert_eq!(count["b"], 2);
     /// assert_eq!(count["c"], 1);
     /// ```
-    #[stable(feature = "rust1", since = "1.0.0")]
     pub fn entry(&mut self, key: K) -> Entry<'_, K, V, A>
     where
         K: Ord,
@@ -1537,7 +1422,7 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     ///
     /// let mut a = BTreeMap::new();
     /// a.insert(1, "a");
@@ -1558,7 +1443,6 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// assert_eq!(b[&17], "d");
     /// assert_eq!(b[&41], "e");
     /// ```
-    #[stable(feature = "btree_split_off", since = "1.11.0")]
     pub fn split_off<Q: ?Sized + Ord>(&mut self, key: &Q) -> Self
     where
         K: Borrow<Q> + Ord,
@@ -1605,7 +1489,7 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     ///
     /// // Splitting a map into even and odd keys, reusing the original map:
     /// let mut map: BTreeMap<i32, i32> = (0..8).map(|x| (x, x)).collect();
@@ -1621,7 +1505,6 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// assert_eq!(low.keys().copied().collect::<Vec<_>>(), [0, 1, 2, 3]);
     /// assert_eq!(high.keys().copied().collect::<Vec<_>>(), [4, 5, 6, 7]);
     /// ```
-    #[stable(feature = "btree_extract_if", since = "1.91.0")]
     pub fn extract_if<F, R>(&mut self, range: R, pred: F) -> ExtractIf<'_, K, V, R, F, A>
     where
         K: Ord,
@@ -1669,7 +1552,7 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     ///
     /// let mut a = BTreeMap::new();
     /// a.insert(2, "b");
@@ -1679,7 +1562,6 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// assert_eq!(keys, [1, 2]);
     /// ```
     #[inline]
-    #[stable(feature = "map_into_keys_values", since = "1.54.0")]
     pub fn into_keys(self) -> IntoKeys<K, V, A> {
         IntoKeys { inner: self.into_iter() }
     }
@@ -1691,7 +1573,7 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     ///
     /// let mut a = BTreeMap::new();
     /// a.insert(1, "hello");
@@ -1701,7 +1583,6 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// assert_eq!(values, ["hello", "goodbye"]);
     /// ```
     #[inline]
-    #[stable(feature = "map_into_keys_values", since = "1.54.0")]
     pub fn into_values(self) -> IntoValues<K, V, A> {
         IntoValues { inner: self.into_iter() }
     }
@@ -1719,7 +1600,6 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     }
 }
 
-#[stable(feature = "rust1", since = "1.0.0")]
 impl<'a, K, V, A: AllocatorClone> IntoIterator for &'a BTreeMap<K, V, A> {
     type Item = (&'a K, &'a V);
     type IntoIter = Iter<'a, K, V>;
@@ -1729,7 +1609,6 @@ impl<'a, K, V, A: AllocatorClone> IntoIterator for &'a BTreeMap<K, V, A> {
     }
 }
 
-#[stable(feature = "rust1", since = "1.0.0")]
 impl<'a, K: 'a, V: 'a> Iterator for Iter<'a, K, V> {
     type Item = (&'a K, &'a V);
 
@@ -1766,10 +1645,8 @@ impl<'a, K: 'a, V: 'a> Iterator for Iter<'a, K, V> {
     }
 }
 
-#[stable(feature = "fused", since = "1.26.0")]
 impl<K, V> FusedIterator for Iter<'_, K, V> {}
 
-#[stable(feature = "rust1", since = "1.0.0")]
 impl<'a, K: 'a, V: 'a> DoubleEndedIterator for Iter<'a, K, V> {
     fn next_back(&mut self) -> Option<(&'a K, &'a V)> {
         if self.length == 0 {
@@ -1782,24 +1659,19 @@ impl<'a, K: 'a, V: 'a> DoubleEndedIterator for Iter<'a, K, V> {
     }
 }
 
-#[stable(feature = "rust1", since = "1.0.0")]
 impl<K, V> ExactSizeIterator for Iter<'_, K, V> {
     fn len(&self) -> usize {
         self.length
     }
 }
 
-#[unstable(feature = "trusted_len", issue = "37572")]
-unsafe impl<K, V> TrustedLen for Iter<'_, K, V> {}
 
-#[stable(feature = "rust1", since = "1.0.0")]
 impl<K, V> Clone for Iter<'_, K, V> {
     fn clone(&self) -> Self {
         Iter { range: self.range.clone(), length: self.length }
     }
 }
 
-#[stable(feature = "rust1", since = "1.0.0")]
 impl<'a, K, V, A: AllocatorClone> IntoIterator for &'a mut BTreeMap<K, V, A> {
     type Item = (&'a K, &'a mut V);
     type IntoIter = IterMut<'a, K, V>;
@@ -1809,7 +1681,6 @@ impl<'a, K, V, A: AllocatorClone> IntoIterator for &'a mut BTreeMap<K, V, A> {
     }
 }
 
-#[stable(feature = "rust1", since = "1.0.0")]
 impl<'a, K, V> Iterator for IterMut<'a, K, V> {
     type Item = (&'a K, &'a mut V);
 
@@ -1846,7 +1717,6 @@ impl<'a, K, V> Iterator for IterMut<'a, K, V> {
     }
 }
 
-#[stable(feature = "rust1", since = "1.0.0")]
 impl<'a, K, V> DoubleEndedIterator for IterMut<'a, K, V> {
     fn next_back(&mut self) -> Option<(&'a K, &'a mut V)> {
         if self.length == 0 {
@@ -1859,17 +1729,13 @@ impl<'a, K, V> DoubleEndedIterator for IterMut<'a, K, V> {
     }
 }
 
-#[stable(feature = "rust1", since = "1.0.0")]
 impl<K, V> ExactSizeIterator for IterMut<'_, K, V> {
     fn len(&self) -> usize {
         self.length
     }
 }
 
-#[unstable(feature = "trusted_len", issue = "37572")]
-unsafe impl<K, V> TrustedLen for IterMut<'_, K, V> {}
 
-#[stable(feature = "fused", since = "1.26.0")]
 impl<K, V> FusedIterator for IterMut<'_, K, V> {}
 
 impl<'a, K, V> IterMut<'a, K, V> {
@@ -1880,7 +1746,6 @@ impl<'a, K, V> IterMut<'a, K, V> {
     }
 }
 
-#[stable(feature = "rust1", since = "1.0.0")]
 impl<K, V, A: AllocatorClone> IntoIterator for BTreeMap<K, V, A> {
     type Item = (K, V);
     type IntoIter = IntoIter<K, V, A>;
@@ -1908,7 +1773,6 @@ impl<K, V, A: AllocatorClone> IntoIterator for BTreeMap<K, V, A> {
     }
 }
 
-#[stable(feature = "btree_drop", since = "1.7.0")]
 impl<K, V, A: AllocatorClone> Drop for IntoIter<K, V, A> {
     fn drop(&mut self) {
         struct DropGuard<'a, K, V, A: AllocatorClone>(&'a mut IntoIter<K, V, A>);
@@ -1965,7 +1829,6 @@ impl<K, V, A: AllocatorClone> IntoIter<K, V, A> {
     }
 }
 
-#[stable(feature = "rust1", since = "1.0.0")]
 impl<K, V, A: AllocatorClone> Iterator for IntoIter<K, V, A> {
     type Item = (K, V);
 
@@ -1979,7 +1842,6 @@ impl<K, V, A: AllocatorClone> Iterator for IntoIter<K, V, A> {
     }
 }
 
-#[stable(feature = "rust1", since = "1.0.0")]
 impl<K, V, A: AllocatorClone> DoubleEndedIterator for IntoIter<K, V, A> {
     fn next_back(&mut self) -> Option<(K, V)> {
         // SAFETY: we consume the dying handle immediately.
@@ -1987,20 +1849,15 @@ impl<K, V, A: AllocatorClone> DoubleEndedIterator for IntoIter<K, V, A> {
     }
 }
 
-#[stable(feature = "rust1", since = "1.0.0")]
 impl<K, V, A: AllocatorClone> ExactSizeIterator for IntoIter<K, V, A> {
     fn len(&self) -> usize {
         self.length
     }
 }
 
-#[unstable(feature = "trusted_len", issue = "37572")]
-unsafe impl<K, V, A: AllocatorClone> TrustedLen for IntoIter<K, V, A> {}
 
-#[stable(feature = "fused", since = "1.26.0")]
 impl<K, V, A: AllocatorClone> FusedIterator for IntoIter<K, V, A> {}
 
-#[stable(feature = "rust1", since = "1.0.0")]
 impl<'a, K, V> Iterator for Keys<'a, K, V> {
     type Item = &'a K;
 
@@ -2031,39 +1888,32 @@ impl<'a, K, V> Iterator for Keys<'a, K, V> {
     }
 }
 
-#[stable(feature = "rust1", since = "1.0.0")]
 impl<'a, K, V> DoubleEndedIterator for Keys<'a, K, V> {
     fn next_back(&mut self) -> Option<&'a K> {
         self.inner.next_back().map(|(k, _)| k)
     }
 }
 
-#[stable(feature = "rust1", since = "1.0.0")]
 impl<K, V> ExactSizeIterator for Keys<'_, K, V> {
     fn len(&self) -> usize {
         self.inner.len()
     }
 }
 
-#[unstable(feature = "trusted_len", issue = "37572")]
-unsafe impl<K, V> TrustedLen for Keys<'_, K, V> {}
 
-#[stable(feature = "fused", since = "1.26.0")]
 impl<K, V> FusedIterator for Keys<'_, K, V> {}
 
-#[stable(feature = "rust1", since = "1.0.0")]
 impl<K, V> Clone for Keys<'_, K, V> {
     fn clone(&self) -> Self {
         Keys { inner: self.inner.clone() }
     }
 }
 
-#[stable(feature = "default_iters", since = "1.70.0")]
 impl<K, V> Default for Keys<'_, K, V> {
     /// Creates an empty `btree_map::Keys`.
     ///
     /// ```
-    /// # use std::collections::btree_map;
+    /// # use iddqd_btree::btree_map;
     /// let iter: btree_map::Keys<'_, u8, u8> = Default::default();
     /// assert_eq!(iter.len(), 0);
     /// ```
@@ -2072,7 +1922,6 @@ impl<K, V> Default for Keys<'_, K, V> {
     }
 }
 
-#[stable(feature = "rust1", since = "1.0.0")]
 impl<'a, K, V> Iterator for Values<'a, K, V> {
     type Item = &'a V;
 
@@ -2089,39 +1938,32 @@ impl<'a, K, V> Iterator for Values<'a, K, V> {
     }
 }
 
-#[stable(feature = "rust1", since = "1.0.0")]
 impl<'a, K, V> DoubleEndedIterator for Values<'a, K, V> {
     fn next_back(&mut self) -> Option<&'a V> {
         self.inner.next_back().map(|(_, v)| v)
     }
 }
 
-#[stable(feature = "rust1", since = "1.0.0")]
 impl<K, V> ExactSizeIterator for Values<'_, K, V> {
     fn len(&self) -> usize {
         self.inner.len()
     }
 }
 
-#[unstable(feature = "trusted_len", issue = "37572")]
-unsafe impl<K, V> TrustedLen for Values<'_, K, V> {}
 
-#[stable(feature = "fused", since = "1.26.0")]
 impl<K, V> FusedIterator for Values<'_, K, V> {}
 
-#[stable(feature = "rust1", since = "1.0.0")]
 impl<K, V> Clone for Values<'_, K, V> {
     fn clone(&self) -> Self {
         Values { inner: self.inner.clone() }
     }
 }
 
-#[stable(feature = "default_iters", since = "1.70.0")]
 impl<K, V> Default for Values<'_, K, V> {
     /// Creates an empty `btree_map::Values`.
     ///
     /// ```
-    /// # use std::collections::btree_map;
+    /// # use iddqd_btree::btree_map;
     /// let iter: btree_map::Values<'_, u8, u8> = Default::default();
     /// assert_eq!(iter.len(), 0);
     /// ```
@@ -2133,7 +1975,6 @@ impl<K, V> Default for Values<'_, K, V> {
 /// This `struct` is created by the [`extract_if`] method on [`BTreeMap`].
 ///
 /// [`extract_if`]: BTreeMap::extract_if
-#[stable(feature = "btree_extract_if", since = "1.91.0")]
 #[must_use = "iterators are lazy and do nothing unless consumed; \
     use `retain` or `extract_if().for_each(drop)` to remove and discard elements"]
 pub struct ExtractIf<
@@ -2142,7 +1983,7 @@ pub struct ExtractIf<
     V,
     R,
     F,
-    #[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")] A: AllocatorClone = Global,
+    A: AllocatorClone = Global,
 > {
     pred: F,
     inner: ExtractIfInner<'a, K, V, R>,
@@ -2167,7 +2008,6 @@ pub(super) struct ExtractIfInner<'a, K, V, R> {
     range: R,
 }
 
-#[stable(feature = "btree_extract_if", since = "1.91.0")]
 impl<K, V, R, F, A> fmt::Debug for ExtractIf<'_, K, V, R, F, A>
 where
     K: fmt::Debug,
@@ -2179,7 +2019,6 @@ where
     }
 }
 
-#[stable(feature = "btree_extract_if", since = "1.91.0")]
 impl<K, V, R, F, A: AllocatorClone> Iterator for ExtractIf<'_, K, V, R, F, A>
 where
     K: PartialOrd,
@@ -2253,7 +2092,6 @@ impl<'a, K, V, R> ExtractIfInner<'a, K, V, R> {
     }
 }
 
-#[stable(feature = "btree_extract_if", since = "1.91.0")]
 impl<K, V, R, F> FusedIterator for ExtractIf<'_, K, V, R, F>
 where
     K: PartialOrd,
@@ -2262,7 +2100,6 @@ where
 {
 }
 
-#[stable(feature = "btree_range", since = "1.17.0")]
 impl<'a, K, V> Iterator for Range<'a, K, V> {
     type Item = (&'a K, &'a V);
 
@@ -2289,12 +2126,11 @@ impl<'a, K, V> Iterator for Range<'a, K, V> {
     }
 }
 
-#[stable(feature = "default_iters", since = "1.70.0")]
 impl<K, V> Default for Range<'_, K, V> {
     /// Creates an empty `btree_map::Range`.
     ///
     /// ```
-    /// # use std::collections::btree_map;
+    /// # use iddqd_btree::btree_map;
     /// let iter: btree_map::Range<'_, u8, u8> = Default::default();
     /// assert_eq!(iter.count(), 0);
     /// ```
@@ -2303,12 +2139,11 @@ impl<K, V> Default for Range<'_, K, V> {
     }
 }
 
-#[stable(feature = "default_iters_sequel", since = "1.82.0")]
 impl<K, V> Default for RangeMut<'_, K, V> {
     /// Creates an empty `btree_map::RangeMut`.
     ///
     /// ```
-    /// # use std::collections::btree_map;
+    /// # use iddqd_btree::btree_map;
     /// let iter: btree_map::RangeMut<'_, u8, u8> = Default::default();
     /// assert_eq!(iter.count(), 0);
     /// ```
@@ -2317,7 +2152,6 @@ impl<K, V> Default for RangeMut<'_, K, V> {
     }
 }
 
-#[stable(feature = "map_values_mut", since = "1.10.0")]
 impl<'a, K, V> Iterator for ValuesMut<'a, K, V> {
     type Item = &'a mut V;
 
@@ -2334,32 +2168,26 @@ impl<'a, K, V> Iterator for ValuesMut<'a, K, V> {
     }
 }
 
-#[stable(feature = "map_values_mut", since = "1.10.0")]
 impl<'a, K, V> DoubleEndedIterator for ValuesMut<'a, K, V> {
     fn next_back(&mut self) -> Option<&'a mut V> {
         self.inner.next_back().map(|(_, v)| v)
     }
 }
 
-#[stable(feature = "map_values_mut", since = "1.10.0")]
 impl<K, V> ExactSizeIterator for ValuesMut<'_, K, V> {
     fn len(&self) -> usize {
         self.inner.len()
     }
 }
 
-#[unstable(feature = "trusted_len", issue = "37572")]
-unsafe impl<K, V> TrustedLen for ValuesMut<'_, K, V> {}
 
-#[stable(feature = "fused", since = "1.26.0")]
 impl<K, V> FusedIterator for ValuesMut<'_, K, V> {}
 
-#[stable(feature = "default_iters_sequel", since = "1.82.0")]
 impl<K, V> Default for ValuesMut<'_, K, V> {
     /// Creates an empty `btree_map::ValuesMut`.
     ///
     /// ```
-    /// # use std::collections::btree_map;
+    /// # use iddqd_btree::btree_map;
     /// let iter: btree_map::ValuesMut<'_, u8, u8> = Default::default();
     /// assert_eq!(iter.count(), 0);
     /// ```
@@ -2368,7 +2196,6 @@ impl<K, V> Default for ValuesMut<'_, K, V> {
     }
 }
 
-#[stable(feature = "map_into_keys_values", since = "1.54.0")]
 impl<K, V, A: AllocatorClone> Iterator for IntoKeys<K, V, A> {
     type Item = K;
 
@@ -2399,27 +2226,21 @@ impl<K, V, A: AllocatorClone> Iterator for IntoKeys<K, V, A> {
     }
 }
 
-#[stable(feature = "map_into_keys_values", since = "1.54.0")]
 impl<K, V, A: AllocatorClone> DoubleEndedIterator for IntoKeys<K, V, A> {
     fn next_back(&mut self) -> Option<K> {
         self.inner.next_back().map(|(k, _)| k)
     }
 }
 
-#[stable(feature = "map_into_keys_values", since = "1.54.0")]
 impl<K, V, A: AllocatorClone> ExactSizeIterator for IntoKeys<K, V, A> {
     fn len(&self) -> usize {
         self.inner.len()
     }
 }
 
-#[unstable(feature = "trusted_len", issue = "37572")]
-unsafe impl<K, V, A: AllocatorClone> TrustedLen for IntoKeys<K, V, A> {}
 
-#[stable(feature = "map_into_keys_values", since = "1.54.0")]
 impl<K, V, A: AllocatorClone> FusedIterator for IntoKeys<K, V, A> {}
 
-#[stable(feature = "default_iters", since = "1.70.0")]
 impl<K, V, A> Default for IntoKeys<K, V, A>
 where
     A: AllocatorClone + Default,
@@ -2427,7 +2248,7 @@ where
     /// Creates an empty `btree_map::IntoKeys`.
     ///
     /// ```
-    /// # use std::collections::btree_map;
+    /// # use iddqd_btree::btree_map;
     /// let iter: btree_map::IntoKeys<u8, u8> = Default::default();
     /// assert_eq!(iter.len(), 0);
     /// ```
@@ -2436,7 +2257,6 @@ where
     }
 }
 
-#[stable(feature = "map_into_keys_values", since = "1.54.0")]
 impl<K, V, A: AllocatorClone> Iterator for IntoValues<K, V, A> {
     type Item = V;
 
@@ -2453,27 +2273,21 @@ impl<K, V, A: AllocatorClone> Iterator for IntoValues<K, V, A> {
     }
 }
 
-#[stable(feature = "map_into_keys_values", since = "1.54.0")]
 impl<K, V, A: AllocatorClone> DoubleEndedIterator for IntoValues<K, V, A> {
     fn next_back(&mut self) -> Option<V> {
         self.inner.next_back().map(|(_, v)| v)
     }
 }
 
-#[stable(feature = "map_into_keys_values", since = "1.54.0")]
 impl<K, V, A: AllocatorClone> ExactSizeIterator for IntoValues<K, V, A> {
     fn len(&self) -> usize {
         self.inner.len()
     }
 }
 
-#[unstable(feature = "trusted_len", issue = "37572")]
-unsafe impl<K, V, A: AllocatorClone> TrustedLen for IntoValues<K, V, A> {}
 
-#[stable(feature = "map_into_keys_values", since = "1.54.0")]
 impl<K, V, A: AllocatorClone> FusedIterator for IntoValues<K, V, A> {}
 
-#[stable(feature = "default_iters", since = "1.70.0")]
 impl<K, V, A> Default for IntoValues<K, V, A>
 where
     A: AllocatorClone + Default,
@@ -2481,7 +2295,7 @@ where
     /// Creates an empty `btree_map::IntoValues`.
     ///
     /// ```
-    /// # use std::collections::btree_map;
+    /// # use iddqd_btree::btree_map;
     /// let iter: btree_map::IntoValues<u8, u8> = Default::default();
     /// assert_eq!(iter.len(), 0);
     /// ```
@@ -2490,24 +2304,20 @@ where
     }
 }
 
-#[stable(feature = "btree_range", since = "1.17.0")]
 impl<'a, K, V> DoubleEndedIterator for Range<'a, K, V> {
     fn next_back(&mut self) -> Option<(&'a K, &'a V)> {
         self.inner.next_back_checked()
     }
 }
 
-#[stable(feature = "fused", since = "1.26.0")]
 impl<K, V> FusedIterator for Range<'_, K, V> {}
 
-#[stable(feature = "btree_range", since = "1.17.0")]
 impl<K, V> Clone for Range<'_, K, V> {
     fn clone(&self) -> Self {
         Range { inner: self.inner.clone() }
     }
 }
 
-#[stable(feature = "btree_range", since = "1.17.0")]
 impl<'a, K, V> Iterator for RangeMut<'a, K, V> {
     type Item = (&'a K, &'a mut V);
 
@@ -2534,17 +2344,14 @@ impl<'a, K, V> Iterator for RangeMut<'a, K, V> {
     }
 }
 
-#[stable(feature = "btree_range", since = "1.17.0")]
 impl<'a, K, V> DoubleEndedIterator for RangeMut<'a, K, V> {
     fn next_back(&mut self) -> Option<(&'a K, &'a mut V)> {
         self.inner.next_back_checked()
     }
 }
 
-#[stable(feature = "fused", since = "1.26.0")]
 impl<K, V> FusedIterator for RangeMut<'_, K, V> {}
 
-#[stable(feature = "rust1", since = "1.0.0")]
 impl<K: Ord, V> FromIterator<(K, V)> for BTreeMap<K, V> {
     /// Constructs a `BTreeMap<K, V>` from an iterator of key-value pairs.
     ///
@@ -2563,7 +2370,6 @@ impl<K: Ord, V> FromIterator<(K, V)> for BTreeMap<K, V> {
     }
 }
 
-#[stable(feature = "rust1", since = "1.0.0")]
 impl<K: Ord, V, A: AllocatorClone> Extend<(K, V)> for BTreeMap<K, V, A> {
     #[inline]
     fn extend<I: IntoIterator<Item = (K, V)>>(&mut self, iter: I) {
@@ -2571,55 +2377,38 @@ impl<K: Ord, V, A: AllocatorClone> Extend<(K, V)> for BTreeMap<K, V, A> {
             self.insert(k, v);
         });
     }
-
-    #[inline]
-    fn extend_one(&mut self, (k, v): (K, V)) {
-        self.insert(k, v);
-    }
 }
 
-#[stable(feature = "extend_ref", since = "1.2.0")]
 impl<'a, K: Ord + Copy, V: Copy, A: AllocatorClone> Extend<(&'a K, &'a V)> for BTreeMap<K, V, A> {
     fn extend<I: IntoIterator<Item = (&'a K, &'a V)>>(&mut self, iter: I) {
         self.extend(iter.into_iter().map(|(&key, &value)| (key, value)));
     }
-
-    #[inline]
-    fn extend_one(&mut self, (&k, &v): (&'a K, &'a V)) {
-        self.insert(k, v);
-    }
 }
 
-#[stable(feature = "rust1", since = "1.0.0")]
 impl<K: Hash, V: Hash, A: AllocatorClone> Hash for BTreeMap<K, V, A> {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        state.write_length_prefix(self.len());
+        state.write_usize(self.len());
         for elt in self {
             elt.hash(state);
         }
     }
 }
 
-#[stable(feature = "rust1", since = "1.0.0")]
-#[rustc_const_unstable(feature = "const_default", issue = "143894")]
-const impl<K, V> Default for BTreeMap<K, V> {
+impl<K, V> Default for BTreeMap<K, V> {
     /// Creates an empty `BTreeMap`.
     fn default() -> BTreeMap<K, V> {
         BTreeMap::new()
     }
 }
 
-#[stable(feature = "rust1", since = "1.0.0")]
 impl<K: PartialEq, V: PartialEq, A: AllocatorClone> PartialEq for BTreeMap<K, V, A> {
     fn eq(&self, other: &BTreeMap<K, V, A>) -> bool {
         self.len() == other.len() && self.iter().zip(other).all(|(a, b)| a == b)
     }
 }
 
-#[stable(feature = "rust1", since = "1.0.0")]
 impl<K: Eq, V: Eq, A: AllocatorClone> Eq for BTreeMap<K, V, A> {}
 
-#[stable(feature = "rust1", since = "1.0.0")]
 impl<K: PartialOrd, V: PartialOrd, A: AllocatorClone> PartialOrd for BTreeMap<K, V, A> {
     #[inline]
     fn partial_cmp(&self, other: &BTreeMap<K, V, A>) -> Option<Ordering> {
@@ -2627,7 +2416,6 @@ impl<K: PartialOrd, V: PartialOrd, A: AllocatorClone> PartialOrd for BTreeMap<K,
     }
 }
 
-#[stable(feature = "rust1", since = "1.0.0")]
 impl<K: Ord, V: Ord, A: AllocatorClone> Ord for BTreeMap<K, V, A> {
     #[inline]
     fn cmp(&self, other: &BTreeMap<K, V, A>) -> Ordering {
@@ -2635,14 +2423,12 @@ impl<K: Ord, V: Ord, A: AllocatorClone> Ord for BTreeMap<K, V, A> {
     }
 }
 
-#[stable(feature = "rust1", since = "1.0.0")]
 impl<K: Debug, V: Debug, A: AllocatorClone> Debug for BTreeMap<K, V, A> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_map().entries(self.iter()).finish()
     }
 }
 
-#[stable(feature = "rust1", since = "1.0.0")]
 impl<K, Q: ?Sized, V, A: AllocatorClone> Index<&Q> for BTreeMap<K, V, A>
 where
     K: Borrow<Q> + Ord,
@@ -2661,7 +2447,6 @@ where
     }
 }
 
-#[stable(feature = "std_collections_from_array", since = "1.56.0")]
 impl<K: Ord, V, const N: usize> From<[(K, V); N]> for BTreeMap<K, V> {
     /// Converts a `[(K, V); N]` into a `BTreeMap<K, V>`.
     ///
@@ -2669,7 +2454,7 @@ impl<K: Ord, V, const N: usize> From<[(K, V); N]> for BTreeMap<K, V> {
     /// all but one of the corresponding values will be dropped.
     ///
     /// ```
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     ///
     /// let map1 = BTreeMap::from([(1, 2), (3, 4)]);
     /// let map2: BTreeMap<_, _> = [(1, 2), (3, 4)].into();
@@ -2692,7 +2477,7 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     ///
     /// let mut map = BTreeMap::new();
     /// map.insert(3, "c");
@@ -2706,7 +2491,6 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// let (first_key, first_value) = map.iter().next().unwrap();
     /// assert_eq!((*first_key, *first_value), (1, "a"));
     /// ```
-    #[stable(feature = "rust1", since = "1.0.0")]
     pub fn iter(&self) -> Iter<'_, K, V> {
         if let Some(root) = &self.root {
             let full_range = root.reborrow().full_range();
@@ -2722,7 +2506,7 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     ///
     /// let mut map = BTreeMap::from([
     ///    ("a", 1),
@@ -2737,7 +2521,6 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     ///     }
     /// }
     /// ```
-    #[stable(feature = "rust1", since = "1.0.0")]
     pub fn iter_mut(&mut self) -> IterMut<'_, K, V> {
         if let Some(root) = &mut self.root {
             let full_range = root.borrow_valmut().full_range();
@@ -2753,7 +2536,7 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     ///
     /// let mut a = BTreeMap::new();
     /// a.insert(2, "b");
@@ -2762,7 +2545,6 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// let keys: Vec<_> = a.keys().cloned().collect();
     /// assert_eq!(keys, [1, 2]);
     /// ```
-    #[stable(feature = "rust1", since = "1.0.0")]
     pub fn keys(&self) -> Keys<'_, K, V> {
         Keys { inner: self.iter() }
     }
@@ -2772,7 +2554,7 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     ///
     /// let mut a = BTreeMap::new();
     /// a.insert(1, "hello");
@@ -2781,7 +2563,6 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// let values: Vec<&str> = a.values().cloned().collect();
     /// assert_eq!(values, ["hello", "goodbye"]);
     /// ```
-    #[stable(feature = "rust1", since = "1.0.0")]
     pub fn values(&self) -> Values<'_, K, V> {
         Values { inner: self.iter() }
     }
@@ -2791,7 +2572,7 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     ///
     /// let mut a = BTreeMap::new();
     /// a.insert(1, String::from("hello"));
@@ -2805,7 +2586,6 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// assert_eq!(values, [String::from("hello!"),
     ///                     String::from("goodbye!")]);
     /// ```
-    #[stable(feature = "map_values_mut", since = "1.10.0")]
     pub fn values_mut(&mut self) -> ValuesMut<'_, K, V> {
         ValuesMut { inner: self.iter_mut() }
     }
@@ -2815,7 +2595,7 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     ///
     /// let mut a = BTreeMap::new();
     /// assert_eq!(a.len(), 0);
@@ -2823,13 +2603,6 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// assert_eq!(a.len(), 1);
     /// ```
     #[must_use]
-    #[stable(feature = "rust1", since = "1.0.0")]
-    #[rustc_const_unstable(
-        feature = "const_btree_len",
-        issue = "71835",
-        implied_by = "const_btree_new"
-    )]
-    #[rustc_confusables("length", "size")]
     pub const fn len(&self) -> usize {
         self.length
     }
@@ -2839,7 +2612,7 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     ///
     /// let mut a = BTreeMap::new();
     /// assert!(a.is_empty());
@@ -2847,12 +2620,6 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// assert!(!a.is_empty());
     /// ```
     #[must_use]
-    #[stable(feature = "rust1", since = "1.0.0")]
-    #[rustc_const_unstable(
-        feature = "const_btree_len",
-        issue = "71835",
-        implied_by = "const_btree_new"
-    )]
     pub const fn is_empty(&self) -> bool {
         self.len() == 0
     }
@@ -2872,9 +2639,8 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// #![feature(btree_cursors)]
     ///
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     /// use std::ops::Bound;
     ///
     /// let map = BTreeMap::from([
@@ -2896,7 +2662,6 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// assert_eq!(cursor.peek_prev(), None);
     /// assert_eq!(cursor.peek_next(), Some((&1, &"a")));
     /// ```
-    #[unstable(feature = "btree_cursors", issue = "107540")]
     pub fn lower_bound<Q: ?Sized>(&self, bound: Bound<&Q>) -> Cursor<'_, K, V>
     where
         K: Borrow<Q> + Ord,
@@ -2925,9 +2690,8 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// #![feature(btree_cursors)]
     ///
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     /// use std::ops::Bound;
     ///
     /// let mut map = BTreeMap::from([
@@ -2949,7 +2713,6 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// assert_eq!(cursor.peek_prev(), None);
     /// assert_eq!(cursor.peek_next(), Some((&1, &mut "a")));
     /// ```
-    #[unstable(feature = "btree_cursors", issue = "107540")]
     pub fn lower_bound_mut<Q: ?Sized>(&mut self, bound: Bound<&Q>) -> CursorMut<'_, K, V, A>
     where
         K: Borrow<Q> + Ord,
@@ -2995,9 +2758,8 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// #![feature(btree_cursors)]
     ///
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     /// use std::ops::Bound;
     ///
     /// let map = BTreeMap::from([
@@ -3019,7 +2781,6 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// assert_eq!(cursor.peek_prev(), Some((&4, &"d")));
     /// assert_eq!(cursor.peek_next(), None);
     /// ```
-    #[unstable(feature = "btree_cursors", issue = "107540")]
     pub fn upper_bound<Q: ?Sized>(&self, bound: Bound<&Q>) -> Cursor<'_, K, V>
     where
         K: Borrow<Q> + Ord,
@@ -3048,9 +2809,8 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// #![feature(btree_cursors)]
     ///
-    /// use std::collections::BTreeMap;
+    /// use iddqd_btree::BTreeMap;
     /// use std::ops::Bound;
     ///
     /// let mut map = BTreeMap::from([
@@ -3072,7 +2832,6 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// assert_eq!(cursor.peek_prev(), Some((&4, &mut "d")));
     /// assert_eq!(cursor.peek_next(), None);
     /// ```
-    #[unstable(feature = "btree_cursors", issue = "107540")]
     pub fn upper_bound_mut<Q: ?Sized>(&mut self, bound: Bound<&Q>) -> CursorMut<'_, K, V, A>
     where
         K: Borrow<Q> + Ord,
@@ -3112,14 +2871,12 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
 /// operate on the two immediately adjacent elements.
 ///
 /// A `Cursor` is created with the [`BTreeMap::lower_bound`] and [`BTreeMap::upper_bound`] methods.
-#[unstable(feature = "btree_cursors", issue = "107540")]
 pub struct Cursor<'a, K: 'a, V: 'a> {
     // If current is None then it means the tree has not been allocated yet.
     current: Option<Handle<NodeRef<marker::Immut<'a>, K, V, marker::Leaf>, marker::Edge>>,
     root: Option<&'a node::Root<K, V>>,
 }
 
-#[unstable(feature = "btree_cursors", issue = "107540")]
 impl<K, V> Clone for Cursor<'_, K, V> {
     fn clone(&self) -> Self {
         let Cursor { current, root } = *self;
@@ -3127,7 +2884,6 @@ impl<K, V> Clone for Cursor<'_, K, V> {
     }
 }
 
-#[unstable(feature = "btree_cursors", issue = "107540")]
 impl<K: Debug, V: Debug> Debug for Cursor<'_, K, V> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Cursor")
@@ -3146,17 +2902,15 @@ impl<K: Debug, V: Debug> Debug for Cursor<'_, K, V> {
 ///
 /// A `CursorMut` is created with the [`BTreeMap::lower_bound_mut`] and [`BTreeMap::upper_bound_mut`]
 /// methods.
-#[unstable(feature = "btree_cursors", issue = "107540")]
 pub struct CursorMut<
     'a,
     K: 'a,
     V: 'a,
-    #[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")] A = Global,
+    A = Global,
 > {
     inner: CursorMutKey<'a, K, V, A>,
 }
 
-#[unstable(feature = "btree_cursors", issue = "107540")]
 impl<K: Debug, V: Debug, A> Debug for CursorMut<'_, K, V, A> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("CursorMut")
@@ -3184,12 +2938,11 @@ impl<K: Debug, V: Debug, A> Debug for CursorMut<'_, K, V, A> {
 ///
 /// * The key of the newly inserted element must be unique in the tree.
 /// * All keys in the tree must remain in sorted order.
-#[unstable(feature = "btree_cursors", issue = "107540")]
 pub struct CursorMutKey<
     'a,
     K: 'a,
     V: 'a,
-    #[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")] A = Global,
+    A = Global,
 > {
     // If current is None then it means the tree has not been allocated yet.
     current: Option<Handle<NodeRef<marker::Mut<'a>, K, V, marker::Leaf>, marker::Edge>>,
@@ -3198,7 +2951,6 @@ pub struct CursorMutKey<
     alloc: &'a mut A,
 }
 
-#[unstable(feature = "btree_cursors", issue = "107540")]
 impl<K: Debug, V: Debug, A> Debug for CursorMutKey<'_, K, V, A> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("CursorMutKey")
@@ -3211,7 +2963,6 @@ impl<'a, K, V> Cursor<'a, K, V> {
     ///
     /// If the cursor is already at the end of the map then `None` is returned
     /// and the cursor is not moved.
-    #[unstable(feature = "btree_cursors", issue = "107540")]
     pub fn next(&mut self) -> Option<(&'a K, &'a V)> {
         let current = self.current.take()?;
         match current.next_kv() {
@@ -3232,7 +2983,6 @@ impl<'a, K, V> Cursor<'a, K, V> {
     ///
     /// If the cursor is already at the start of the map then `None` is returned
     /// and the cursor is not moved.
-    #[unstable(feature = "btree_cursors", issue = "107540")]
     pub fn prev(&mut self) -> Option<(&'a K, &'a V)> {
         let current = self.current.take()?;
         match current.next_back_kv() {
@@ -3252,7 +3002,6 @@ impl<'a, K, V> Cursor<'a, K, V> {
     /// moving the cursor.
     ///
     /// If the cursor is at the end of the map then `None` is returned.
-    #[unstable(feature = "btree_cursors", issue = "107540")]
     pub fn peek_next(&self) -> Option<(&'a K, &'a V)> {
         self.clone().next()
     }
@@ -3261,7 +3010,6 @@ impl<'a, K, V> Cursor<'a, K, V> {
     /// without moving the cursor.
     ///
     /// If the cursor is at the start of the map then `None` is returned.
-    #[unstable(feature = "btree_cursors", issue = "107540")]
     pub fn peek_prev(&self) -> Option<(&'a K, &'a V)> {
         self.clone().prev()
     }
@@ -3273,7 +3021,6 @@ impl<'a, K, V, A> CursorMut<'a, K, V, A> {
     ///
     /// If the cursor is already at the end of the map then `None` is returned
     /// and the cursor is not moved.
-    #[unstable(feature = "btree_cursors", issue = "107540")]
     pub fn next(&mut self) -> Option<(&K, &mut V)> {
         let (k, v) = self.inner.next()?;
         Some((&*k, v))
@@ -3284,7 +3031,6 @@ impl<'a, K, V, A> CursorMut<'a, K, V, A> {
     ///
     /// If the cursor is already at the start of the map then `None` is returned
     /// and the cursor is not moved.
-    #[unstable(feature = "btree_cursors", issue = "107540")]
     pub fn prev(&mut self) -> Option<(&K, &mut V)> {
         let (k, v) = self.inner.prev()?;
         Some((&*k, v))
@@ -3294,7 +3040,6 @@ impl<'a, K, V, A> CursorMut<'a, K, V, A> {
     /// moving the cursor.
     ///
     /// If the cursor is at the end of the map then `None` is returned.
-    #[unstable(feature = "btree_cursors", issue = "107540")]
     pub fn peek_next(&mut self) -> Option<(&K, &mut V)> {
         let (k, v) = self.inner.peek_next()?;
         Some((&*k, v))
@@ -3304,7 +3049,6 @@ impl<'a, K, V, A> CursorMut<'a, K, V, A> {
     /// without moving the cursor.
     ///
     /// If the cursor is at the start of the map then `None` is returned.
-    #[unstable(feature = "btree_cursors", issue = "107540")]
     pub fn peek_prev(&mut self) -> Option<(&K, &mut V)> {
         let (k, v) = self.inner.peek_prev()?;
         Some((&*k, v))
@@ -3316,7 +3060,6 @@ impl<'a, K, V, A> CursorMut<'a, K, V, A> {
     /// The lifetime of the returned `Cursor` is bound to that of the
     /// `CursorMut`, which means it cannot outlive the `CursorMut` and that the
     /// `CursorMut` is frozen for the lifetime of the `Cursor`.
-    #[unstable(feature = "btree_cursors", issue = "107540")]
     pub fn as_cursor(&self) -> Cursor<'_, K, V> {
         self.inner.as_cursor()
     }
@@ -3331,7 +3074,6 @@ impl<'a, K, V, A> CursorMut<'a, K, V, A> {
     ///
     /// * The key of the newly inserted element must be unique in the tree.
     /// * All keys in the tree must remain in sorted order.
-    #[unstable(feature = "btree_cursors", issue = "107540")]
     pub unsafe fn with_mutable_key(self) -> CursorMutKey<'a, K, V, A> {
         self.inner
     }
@@ -3343,7 +3085,6 @@ impl<'a, K, V, A> CursorMutKey<'a, K, V, A> {
     ///
     /// If the cursor is already at the end of the map then `None` is returned
     /// and the cursor is not moved.
-    #[unstable(feature = "btree_cursors", issue = "107540")]
     pub fn next(&mut self) -> Option<(&mut K, &mut V)> {
         let current = self.current.take()?;
         match current.next_kv() {
@@ -3369,7 +3110,6 @@ impl<'a, K, V, A> CursorMutKey<'a, K, V, A> {
     ///
     /// If the cursor is already at the start of the map then `None` is returned
     /// and the cursor is not moved.
-    #[unstable(feature = "btree_cursors", issue = "107540")]
     pub fn prev(&mut self) -> Option<(&mut K, &mut V)> {
         let current = self.current.take()?;
         match current.next_back_kv() {
@@ -3394,7 +3134,6 @@ impl<'a, K, V, A> CursorMutKey<'a, K, V, A> {
     /// moving the cursor.
     ///
     /// If the cursor is at the end of the map then `None` is returned.
-    #[unstable(feature = "btree_cursors", issue = "107540")]
     pub fn peek_next(&mut self) -> Option<(&mut K, &mut V)> {
         let current = self.current.as_mut()?;
         // SAFETY: We're not using this to mutate the tree.
@@ -3406,7 +3145,6 @@ impl<'a, K, V, A> CursorMutKey<'a, K, V, A> {
     /// without moving the cursor.
     ///
     /// If the cursor is at the start of the map then `None` is returned.
-    #[unstable(feature = "btree_cursors", issue = "107540")]
     pub fn peek_prev(&mut self) -> Option<(&mut K, &mut V)> {
         let current = self.current.as_mut()?;
         // SAFETY: We're not using this to mutate the tree.
@@ -3420,7 +3158,6 @@ impl<'a, K, V, A> CursorMutKey<'a, K, V, A> {
     /// The lifetime of the returned `Cursor` is bound to that of the
     /// `CursorMutKey`, which means it cannot outlive the `CursorMutKey` and that the
     /// `CursorMutKey` is frozen for the lifetime of the `Cursor`.
-    #[unstable(feature = "btree_cursors", issue = "107540")]
     pub fn as_cursor(&self) -> Cursor<'_, K, V> {
         Cursor {
             // SAFETY: The tree is immutable while the cursor exists.
@@ -3445,7 +3182,6 @@ impl<'a, K: Ord, V, A: AllocatorClone> CursorMutKey<'a, K, V, A> {
     ///
     /// * The key of the newly inserted element must be unique in the tree.
     /// * All keys in the tree must remain in sorted order.
-    #[unstable(feature = "btree_cursors", issue = "107540")]
     pub unsafe fn insert_after_unchecked(&mut self, key: K, value: V) {
         let edge = match self.current.take() {
             None => {
@@ -3488,7 +3224,6 @@ impl<'a, K: Ord, V, A: AllocatorClone> CursorMutKey<'a, K, V, A> {
     ///
     /// * The key of the newly inserted element must be unique in the tree.
     /// * All keys in the tree must remain in sorted order.
-    #[unstable(feature = "btree_cursors", issue = "107540")]
     pub unsafe fn insert_before_unchecked(&mut self, key: K, value: V) {
         let edge = match self.current.take() {
             None => {
@@ -3531,7 +3266,6 @@ impl<'a, K: Ord, V, A: AllocatorClone> CursorMutKey<'a, K, V, A> {
     /// (if any), or if it not less than the key after the cursor (if any),
     /// then an [`UnorderedKeyError`] is returned since this would
     /// invalidate the [`Ord`] invariant between the keys of the map.
-    #[unstable(feature = "btree_cursors", issue = "107540")]
     pub fn insert_after(&mut self, key: K, value: V) -> Result<(), UnorderedKeyError> {
         if let Some((prev, _)) = self.peek_prev() {
             if &key <= prev {
@@ -3560,7 +3294,6 @@ impl<'a, K: Ord, V, A: AllocatorClone> CursorMutKey<'a, K, V, A> {
     /// (if any), or if it not less than the key after the cursor (if any),
     /// then an [`UnorderedKeyError`] is returned since this would
     /// invalidate the [`Ord`] invariant between the keys of the map.
-    #[unstable(feature = "btree_cursors", issue = "107540")]
     pub fn insert_before(&mut self, key: K, value: V) -> Result<(), UnorderedKeyError> {
         if let Some((prev, _)) = self.peek_prev() {
             if &key <= prev {
@@ -3583,7 +3316,6 @@ impl<'a, K: Ord, V, A: AllocatorClone> CursorMutKey<'a, K, V, A> {
     ///
     /// The element that was removed is returned. The cursor position is
     /// unchanged (before the removed element).
-    #[unstable(feature = "btree_cursors", issue = "107540")]
     pub fn remove_next(&mut self) -> Option<(K, V)> {
         let current = self.current.take()?;
         if current.reborrow().next_kv().is_err() {
@@ -3612,7 +3344,6 @@ impl<'a, K: Ord, V, A: AllocatorClone> CursorMutKey<'a, K, V, A> {
     ///
     /// The element that was removed is returned. The cursor position is
     /// unchanged (after the removed element).
-    #[unstable(feature = "btree_cursors", issue = "107540")]
     pub fn remove_prev(&mut self) -> Option<(K, V)> {
         let current = self.current.take()?;
         if current.reborrow().next_back_kv().is_err() {
@@ -3652,7 +3383,6 @@ impl<'a, K: Ord, V, A: AllocatorClone> CursorMut<'a, K, V, A> {
     ///
     /// * The key of the newly inserted element must be unique in the tree.
     /// * All keys in the tree must remain in sorted order.
-    #[unstable(feature = "btree_cursors", issue = "107540")]
     pub unsafe fn insert_after_unchecked(&mut self, key: K, value: V) {
         // SAFETY: Upheld by caller.
         unsafe { self.inner.insert_after_unchecked(key, value) }
@@ -3671,7 +3401,6 @@ impl<'a, K: Ord, V, A: AllocatorClone> CursorMut<'a, K, V, A> {
     ///
     /// * The key of the newly inserted element must be unique in the tree.
     /// * All keys in the tree must remain in sorted order.
-    #[unstable(feature = "btree_cursors", issue = "107540")]
     pub unsafe fn insert_before_unchecked(&mut self, key: K, value: V) {
         // SAFETY: Upheld by caller.
         unsafe { self.inner.insert_before_unchecked(key, value) }
@@ -3687,7 +3416,6 @@ impl<'a, K: Ord, V, A: AllocatorClone> CursorMut<'a, K, V, A> {
     /// (if any), or if it not less than the key after the cursor (if any),
     /// then an [`UnorderedKeyError`] is returned since this would
     /// invalidate the [`Ord`] invariant between the keys of the map.
-    #[unstable(feature = "btree_cursors", issue = "107540")]
     pub fn insert_after(&mut self, key: K, value: V) -> Result<(), UnorderedKeyError> {
         self.inner.insert_after(key, value)
     }
@@ -3702,7 +3430,6 @@ impl<'a, K: Ord, V, A: AllocatorClone> CursorMut<'a, K, V, A> {
     /// (if any), or if it not less than the key after the cursor (if any),
     /// then an [`UnorderedKeyError`] is returned since this would
     /// invalidate the [`Ord`] invariant between the keys of the map.
-    #[unstable(feature = "btree_cursors", issue = "107540")]
     pub fn insert_before(&mut self, key: K, value: V) -> Result<(), UnorderedKeyError> {
         self.inner.insert_before(key, value)
     }
@@ -3711,7 +3438,6 @@ impl<'a, K: Ord, V, A: AllocatorClone> CursorMut<'a, K, V, A> {
     ///
     /// The element that was removed is returned. The cursor position is
     /// unchanged (before the removed element).
-    #[unstable(feature = "btree_cursors", issue = "107540")]
     pub fn remove_next(&mut self) -> Option<(K, V)> {
         self.inner.remove_next()
     }
@@ -3720,7 +3446,6 @@ impl<'a, K: Ord, V, A: AllocatorClone> CursorMut<'a, K, V, A> {
     ///
     /// The element that was removed is returned. The cursor position is
     /// unchanged (after the removed element).
-    #[unstable(feature = "btree_cursors", issue = "107540")]
     pub fn remove_prev(&mut self) -> Option<(K, V)> {
         self.inner.remove_prev()
     }
@@ -3730,17 +3455,14 @@ impl<'a, K: Ord, V, A: AllocatorClone> CursorMut<'a, K, V, A> {
 /// [`CursorMut::insert_after`] if the key being inserted is not properly
 /// ordered with regards to adjacent keys.
 #[derive(Clone, PartialEq, Eq, Debug)]
-#[unstable(feature = "btree_cursors", issue = "107540")]
 pub struct UnorderedKeyError {}
 
-#[unstable(feature = "btree_cursors", issue = "107540")]
 impl fmt::Display for UnorderedKeyError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "key is not properly ordered relative to neighbors")
     }
 }
 
-#[unstable(feature = "btree_cursors", issue = "107540")]
 impl Error for UnorderedKeyError {}
 
 #[cfg(test)]
