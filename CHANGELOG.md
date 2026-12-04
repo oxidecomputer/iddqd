@@ -3,6 +3,8 @@
 <!-- next-header -->
 ## Unreleased - ReleaseDate
 
+## [0.5.1] - 2026-12-04
+
 ### Added
 
 - `IdOrdMapAsSeq`, `IdHashMapAsSeq`, `BiHashMapAsSeq`, and `TriHashMapAsSeq` marker types to use with `#[serde(with = ...)]`. They serialize as a sequence, the same as the default `Serialize` impls, and deserialize only from a sequence (not from a map). They are intended for use with formats that are not self-describing, such as postcard and bincode. With the `schemars08` feature, they have the same schema as the default impls.
@@ -374,6 +376,7 @@ Thanks to [aatifsyed](https://github.com/aatifsyed) for your first contribution!
 Initial release.
 
 <!-- next-url -->
+[0.5.1]: https://github.com/oxidecomputer/iddqd/releases/tag/iddqd-0.5.1
 [0.5.0]: https://github.com/oxidecomputer/iddqd/releases/tag/iddqd-0.5.0
 [0.4.6]: https://github.com/oxidecomputer/iddqd/releases/tag/iddqd-0.4.6
 [0.4.5]: https://github.com/oxidecomputer/iddqd/releases/tag/iddqd-0.4.5
