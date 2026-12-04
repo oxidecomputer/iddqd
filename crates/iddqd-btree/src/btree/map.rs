@@ -1,23 +1,26 @@
-use core::borrow::Borrow;
-use core::cmp::Ordering;
-use core::error::Error;
-use core::fmt::{self, Debug};
-use core::hash::{Hash, Hasher};
-use core::iter::FusedIterator;
-use core::marker::PhantomData;
-use core::mem::{self, ManuallyDrop};
-use core::ops::{Bound, Index, RangeBounds};
-use core::ptr;
-
-use super::borrow::DormantMutRef;
-use super::dedup_sorted_iter::DedupSortedIter;
-use super::navigate::{LazyLeafRange, LeafRange};
-use super::node::ForceResult::*;
-use super::node::{self, Handle, NodeRef, Root, marker};
-use super::search::SearchBound;
-use super::search::SearchResult::*;
-use crate::alloc::{AllocatorClone, Global};
-use crate::vec::Vec;
+use super::{
+    borrow::DormantMutRef,
+    dedup_sorted_iter::DedupSortedIter,
+    navigate::{LazyLeafRange, LeafRange},
+    node::{self, ForceResult::*, Handle, NodeRef, Root, marker},
+    search::{SearchBound, SearchResult::*},
+};
+use crate::{
+    alloc::{AllocatorClone, Global},
+    vec::Vec,
+};
+use core::{
+    borrow::Borrow,
+    cmp::Ordering,
+    error::Error,
+    fmt::{self, Debug},
+    hash::{Hash, Hasher},
+    iter::FusedIterator,
+    marker::PhantomData,
+    mem::{self, ManuallyDrop},
+    ops::{Bound, Index, RangeBounds},
+    ptr,
+};
 
 mod entry;
 
@@ -65,15 +68,18 @@ pub(super) const MIN_LEN: usize = node::MIN_LEN_AFTER_SPLIT;
 /// let mut movie_reviews = BTreeMap::new();
 ///
 /// // review some movies.
-/// movie_reviews.insert("Office Space",       "Deals with real issues in the workplace.");
-/// movie_reviews.insert("Pulp Fiction",       "Masterpiece.");
-/// movie_reviews.insert("The Godfather",      "Very enjoyable.");
+/// movie_reviews
+///     .insert("Office Space", "Deals with real issues in the workplace.");
+/// movie_reviews.insert("Pulp Fiction", "Masterpiece.");
+/// movie_reviews.insert("The Godfather", "Very enjoyable.");
 /// movie_reviews.insert("The Blues Brothers", "Eye lyked it a lot.");
 ///
 /// // check for a specific one.
 /// if !movie_reviews.contains_key("Les Misérables") {
-///     println!("We've got {} reviews, but Les Misérables ain't one.",
-///              movie_reviews.len());
+///     println!(
+///         "We've got {} reviews, but Les Misérables ain't one.",
+///         movie_reviews.len()
+///     );
 /// }
 ///
 /// // oops, this review has a lot of spelling mistakes, let's delete it.
@@ -83,8 +89,8 @@ pub(super) const MIN_LEN: usize = node::MIN_LEN_AFTER_SPLIT;
 /// let to_find = ["Up!", "Office Space"];
 /// for movie in &to_find {
 ///     match movie_reviews.get(movie) {
-///        Some(review) => println!("{movie}: {review}"),
-///        None => println!("{movie} is unreviewed.")
+///         Some(review) => println!("{movie}: {review}"),
+///         None => println!("{movie} is unreviewed."),
 ///     }
 /// }
 ///
@@ -181,11 +187,7 @@ pub(super) const MIN_LEN: usize = node::MIN_LEN_AFTER_SPLIT;
 /// [total order]: https://en.wikipedia.org/wiki/Total_order
 /// [`Cell`]: core::cell::Cell
 /// [`RefCell`]: core::cell::RefCell
-pub struct BTreeMap<
-    K,
-    V,
-    A: AllocatorClone = Global,
-> {
+pub struct BTreeMap<K, V, A: AllocatorClone = Global> {
     root: Option<Root<K, V>>,
     length: usize,
     /// `ManuallyDrop` to control drop order (needs to be dropped after all the nodes).
@@ -255,12 +257,15 @@ impl<K: Clone, V: Clone, A: AllocatorClone> Clone for BTreeMap<K, V, A> {
                     out_tree
                 }
                 Internal(internal) => {
-                    let mut out_tree =
-                        clone_subtree(internal.first_edge().descend(), alloc.clone());
+                    let mut out_tree = clone_subtree(
+                        internal.first_edge().descend(),
+                        alloc.clone(),
+                    );
 
                     {
                         let out_root = out_tree.root.as_mut().unwrap();
-                        let mut out_node = out_root.push_internal_level(alloc.clone());
+                        let mut out_node =
+                            out_root.push_internal_level(alloc.clone());
                         let mut in_edge = internal.first_edge();
                         while let Ok(kv) = in_edge.right_kv() {
                             let (k, v) = kv.into_kv();
@@ -268,7 +273,8 @@ impl<K: Clone, V: Clone, A: AllocatorClone> Clone for BTreeMap<K, V, A> {
 
                             let k = (*k).clone();
                             let v = (*v).clone();
-                            let subtree = clone_subtree(in_edge.descend(), alloc.clone());
+                            let subtree =
+                                clone_subtree(in_edge.descend(), alloc.clone());
 
                             // We can't destructure subtree directly
                             // because BTreeMap implements Drop
@@ -283,7 +289,9 @@ impl<K: Clone, V: Clone, A: AllocatorClone> Clone for BTreeMap<K, V, A> {
                             out_node.push(
                                 k,
                                 v,
-                                subroot.unwrap_or_else(|| Root::new(alloc.clone())),
+                                subroot.unwrap_or_else(|| {
+                                    Root::new(alloc.clone())
+                                }),
                             );
                             out_tree.length += 1 + sublength;
                         }
@@ -297,7 +305,10 @@ impl<K: Clone, V: Clone, A: AllocatorClone> Clone for BTreeMap<K, V, A> {
         if self.is_empty() {
             BTreeMap::new_in((*self.alloc).clone())
         } else {
-            clone_subtree(self.root.as_ref().unwrap().reborrow(), (*self.alloc).clone()) // unwrap succeeds because not empty
+            clone_subtree(
+                self.root.as_ref().unwrap().reborrow(),
+                (*self.alloc).clone(),
+            ) // unwrap succeeds because not empty
         }
     }
 }
@@ -366,7 +377,11 @@ impl<'a, K: 'a, V: 'a> Default for IterMut<'a, K, V> {
     /// assert_eq!(iter.len(), 0);
     /// ```
     fn default() -> Self {
-        IterMut { range: Default::default(), length: 0, _marker: PhantomData {} }
+        IterMut {
+            range: Default::default(),
+            length: 0,
+            _marker: PhantomData {},
+        }
     }
 }
 
@@ -376,11 +391,7 @@ impl<'a, K: 'a, V: 'a> Default for IterMut<'a, K, V> {
 /// (provided by the [`IntoIterator`] trait). See its documentation for more.
 ///
 /// [`into_iter`]: IntoIterator::into_iter
-pub struct IntoIter<
-    K,
-    V,
-    A: AllocatorClone = Global,
-> {
+pub struct IntoIter<K, V, A: AllocatorClone = Global> {
     range: LazyLeafRange<marker::Dying, K, V>,
     length: usize,
     /// The BTreeMap will outlive this IntoIter so we don't care about drop order for `alloc`.
@@ -413,7 +424,11 @@ where
     /// assert_eq!(iter.len(), 0);
     /// ```
     fn default() -> Self {
-        IntoIter { range: Default::default(), length: 0, alloc: Default::default() }
+        IntoIter {
+            range: Default::default(),
+            length: 0,
+            alloc: Default::default(),
+        }
     }
 }
 
@@ -475,11 +490,7 @@ impl<K, V: fmt::Debug> fmt::Debug for ValuesMut<'_, K, V> {
 ///
 /// [`into_keys`]: BTreeMap::into_keys
 #[must_use = "iterators are lazy and do nothing unless consumed"]
-pub struct IntoKeys<
-    K,
-    V,
-    A: AllocatorClone = Global,
-> {
+pub struct IntoKeys<K, V, A: AllocatorClone = Global> {
     inner: IntoIter<K, V, A>,
 }
 
@@ -496,11 +507,7 @@ impl<K: fmt::Debug, V, A: AllocatorClone> fmt::Debug for IntoKeys<K, V, A> {
 ///
 /// [`into_values`]: BTreeMap::into_values
 #[must_use = "iterators are lazy and do nothing unless consumed"]
-pub struct IntoValues<
-    K,
-    V,
-    A: AllocatorClone = Global,
-> {
+pub struct IntoValues<K, V, A: AllocatorClone = Global> {
     inner: IntoIter<K, V, A>,
 }
 
@@ -566,7 +573,12 @@ impl<K, V> BTreeMap<K, V> {
     #[inline]
     #[must_use]
     pub const fn new() -> BTreeMap<K, V> {
-        BTreeMap { root: None, length: 0, alloc: ManuallyDrop::new(Global), _marker: PhantomData }
+        BTreeMap {
+            root: None,
+            length: 0,
+            alloc: ManuallyDrop::new(Global),
+            _marker: PhantomData,
+        }
     }
 }
 
@@ -598,14 +610,19 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// use iddqd_btree::BTreeMap;
     /// use allocator_api2::alloc::Global;
+    /// use iddqd_btree::BTreeMap;
     ///
     /// let map: BTreeMap<i32, i32> = BTreeMap::new_in(Global);
     /// ```
     #[must_use]
     pub const fn new_in(alloc: A) -> BTreeMap<K, V, A> {
-        BTreeMap { root: None, length: 0, alloc: ManuallyDrop::new(alloc), _marker: PhantomData }
+        BTreeMap {
+            root: None,
+            length: 0,
+            alloc: ManuallyDrop::new(alloc),
+            _marker: PhantomData,
+        }
     }
 }
 
@@ -962,7 +979,6 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    ///
     /// use iddqd_btree::BTreeMap;
     ///
     /// let mut map = BTreeMap::new();
@@ -974,7 +990,11 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// assert_eq!(err.key, 37);
     /// assert_eq!(err.value, "b");
     /// ```
-    pub fn try_insert(&mut self, key: K, value: V) -> Result<&mut V, OccupiedError<'_, K, V, A>>
+    pub fn try_insert(
+        &mut self,
+        key: K,
+        value: V,
+    ) -> Result<&mut V, OccupiedError<'_, K, V, A>>
     where
         K: Ord,
     {
@@ -1075,7 +1095,7 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// ```
     /// use iddqd_btree::BTreeMap;
     ///
-    /// let mut map: BTreeMap<i32, i32> = (0..8).map(|x| (x, x*10)).collect();
+    /// let mut map: BTreeMap<i32, i32> = (0..8).map(|x| (x, x * 10)).collect();
     /// // Keep only the elements with even-numbered keys.
     /// map.retain(|&k, _| k % 2 == 0);
     /// assert!(map.into_iter().eq(vec![(0, 0), (2, 20), (4, 40), (6, 60)]));
@@ -1165,9 +1185,7 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// b.insert(5, String::from("f"));
     ///
     /// // concatenate a's value and b's value
-    /// a.merge(b, |_, a_val, b_val| {
-    ///     format!("{a_val}{b_val}")
-    /// });
+    /// a.merge(b, |_, a_val, b_val| format!("{a_val}{b_val}"));
     ///
     /// assert_eq!(a.len(), 5); // all of b's keys in a
     ///
@@ -1177,8 +1195,11 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// assert_eq!(a[&4], "e");
     /// assert_eq!(a[&5], "f");
     /// ```
-    pub fn merge(&mut self, mut other: Self, mut conflict: impl FnMut(&K, V, V) -> V)
-    where
+    pub fn merge(
+        &mut self,
+        mut other: Self,
+        mut conflict: impl FnMut(&K, V, V) -> V,
+    ) where
         K: Ord,
         A: Clone,
     {
@@ -1198,7 +1219,8 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
 
         // find the first gap that has the smallest key greater than or equal to
         // the first key from other
-        let mut self_cursor = self.lower_bound_mut(Bound::Included(&first_other_key));
+        let mut self_cursor =
+            self.lower_bound_mut(Bound::Included(&first_other_key));
 
         if let Some((self_key, _)) = self_cursor.peek_next() {
             match K::cmp(self_key, &first_other_key) {
@@ -1220,7 +1242,10 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
                 // SAFETY: we know our other_key's ordering is less than self_key,
                 // so inserting before will guarantee sorted order
                 unsafe {
-                    self_cursor.insert_before_unchecked(first_other_key, first_other_val);
+                    self_cursor.insert_before_unchecked(
+                        first_other_key,
+                        first_other_val,
+                    );
                 },
                 Ordering::Less => {
                     unreachable!("Cursor's peek_next should return None.");
@@ -1230,7 +1255,8 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
             // SAFETY: reaching here means our cursor is at the end
             // self BTreeMap so we just insert other_key here
             unsafe {
-                self_cursor.insert_before_unchecked(first_other_key, first_other_val);
+                self_cursor
+                    .insert_before_unchecked(first_other_key, first_other_val);
             }
         }
 
@@ -1249,7 +1275,9 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
                                 // SAFETY: we remove the K, V out of the next entry,
                                 // apply 'f' to get a new (K, V), and insert it back
                                 // into the next entry that the cursor is pointing at
-                                unsafe { self_cursor.insert_after_unchecked(k, v) };
+                                unsafe {
+                                    self_cursor.insert_after_unchecked(k, v)
+                                };
                             }
                             break;
                         }
@@ -1257,7 +1285,9 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
                             // SAFETY: we know our self_key's ordering is greater than other_key,
                             // so inserting before will guarantee sorted order
                             unsafe {
-                                self_cursor.insert_before_unchecked(other_key, other_val);
+                                self_cursor.insert_before_unchecked(
+                                    other_key, other_val,
+                                );
                             }
                             break;
                         }
@@ -1279,7 +1309,8 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
                     // SAFETY: reaching here means our cursor is at the end
                     // self BTreeMap so we just insert other_key here
                     unsafe {
-                        self_cursor.insert_before_unchecked(other_key, other_val);
+                        self_cursor
+                            .insert_before_unchecked(other_key, other_val);
                     }
                     break;
                 }
@@ -1360,7 +1391,10 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
         R: RangeBounds<T>,
     {
         if let Some(root) = &mut self.root {
-            RangeMut { inner: root.borrow_valmut().range_search(range), _marker: PhantomData }
+            RangeMut {
+                inner: root.borrow_valmut().range_search(range),
+                _marker: PhantomData,
+            }
         } else {
             RangeMut { inner: LeafRange::none(), _marker: PhantomData }
         }
@@ -1457,7 +1491,8 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
 
         let right_root = left_root.split_off(key, (*self.alloc).clone());
 
-        let (new_left_len, right_len) = Root::calc_split_length(total_num, left_root, &right_root);
+        let (new_left_len, right_len) =
+            Root::calc_split_length(total_num, left_root, &right_root);
         self.length = new_left_len;
 
         BTreeMap {
@@ -1493,7 +1528,8 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     ///
     /// // Splitting a map into even and odd keys, reusing the original map:
     /// let mut map: BTreeMap<i32, i32> = (0..8).map(|x| (x, x)).collect();
-    /// let evens: BTreeMap<_, _> = map.extract_if(.., |k, _v| k % 2 == 0).collect();
+    /// let evens: BTreeMap<_, _> =
+    ///     map.extract_if(.., |k, _v| k % 2 == 0).collect();
     /// let odds = map;
     /// assert_eq!(evens.keys().copied().collect::<Vec<_>>(), [0, 2, 4, 6]);
     /// assert_eq!(odds.keys().copied().collect::<Vec<_>>(), [1, 3, 5, 7]);
@@ -1505,7 +1541,11 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// assert_eq!(low.keys().copied().collect::<Vec<_>>(), [0, 1, 2, 3]);
     /// assert_eq!(high.keys().copied().collect::<Vec<_>>(), [4, 5, 6, 7]);
     /// ```
-    pub fn extract_if<F, R>(&mut self, range: R, pred: F) -> ExtractIf<'_, K, V, R, F, A>
+    pub fn extract_if<F, R>(
+        &mut self,
+        range: R,
+        pred: F,
+    ) -> ExtractIf<'_, K, V, R, F, A>
     where
         K: Ord,
         R: RangeBounds<K>,
@@ -1515,14 +1555,19 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
         ExtractIf { pred, inner, alloc }
     }
 
-    pub(super) fn extract_if_inner<R>(&mut self, range: R) -> (ExtractIfInner<'_, K, V, R>, A)
+    pub(super) fn extract_if_inner<R>(
+        &mut self,
+        range: R,
+    ) -> (ExtractIfInner<'_, K, V, R>, A)
     where
         K: Ord,
         R: RangeBounds<K>,
     {
         if let Some(root) = self.root.as_mut() {
             let (root, dormant_root) = DormantMutRef::new(root);
-            let first = root.borrow_mut().lower_bound(SearchBound::from_range(range.start_bound()));
+            let first = root
+                .borrow_mut()
+                .lower_bound(SearchBound::from_range(range.start_bound()));
             (
                 ExtractIfInner {
                     length: &mut self.length,
@@ -1595,8 +1640,17 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     {
         let mut root = Root::new(alloc.clone());
         let mut length = 0;
-        root.bulk_push(DedupSortedIter::new(iter.into_iter()), &mut length, alloc.clone());
-        BTreeMap { root: Some(root), length, alloc: ManuallyDrop::new(alloc), _marker: PhantomData }
+        root.bulk_push(
+            DedupSortedIter::new(iter.into_iter()),
+            &mut length,
+            alloc.clone(),
+        );
+        BTreeMap {
+            root: Some(root),
+            length,
+            alloc: ManuallyDrop::new(alloc),
+            _marker: PhantomData,
+        }
     }
 }
 
@@ -1664,7 +1718,6 @@ impl<K, V> ExactSizeIterator for Iter<'_, K, V> {
         self.length
     }
 }
-
 
 impl<K, V> Clone for Iter<'_, K, V> {
     fn clone(&self) -> Self {
@@ -1735,7 +1788,6 @@ impl<K, V> ExactSizeIterator for IterMut<'_, K, V> {
     }
 }
 
-
 impl<K, V> FusedIterator for IterMut<'_, K, V> {}
 
 impl<'a, K, V> IterMut<'a, K, V> {
@@ -1775,7 +1827,9 @@ impl<K, V, A: AllocatorClone> IntoIterator for BTreeMap<K, V, A> {
 
 impl<K, V, A: AllocatorClone> Drop for IntoIter<K, V, A> {
     fn drop(&mut self) {
-        struct DropGuard<'a, K, V, A: AllocatorClone>(&'a mut IntoIter<K, V, A>);
+        struct DropGuard<'a, K, V, A: AllocatorClone>(
+            &'a mut IntoIter<K, V, A>,
+        );
 
         impl<'a, K, V, A: AllocatorClone> Drop for DropGuard<'a, K, V, A> {
             fn drop(&mut self) {
@@ -1802,14 +1856,21 @@ impl<K, V, A: AllocatorClone> IntoIter<K, V, A> {
     /// invalidated by further calls to this function and some others.
     fn dying_next(
         &mut self,
-    ) -> Option<Handle<NodeRef<marker::Dying, K, V, marker::LeafOrInternal>, marker::KV>> {
+    ) -> Option<
+        Handle<
+            NodeRef<marker::Dying, K, V, marker::LeafOrInternal>,
+            marker::KV,
+        >,
+    > {
         if self.length == 0 {
             self.range.deallocating_end(self.alloc.clone());
             None
         } else {
             self.length -= 1;
             // ignore-tidy-undocumented-unsafe
-            Some(unsafe { self.range.deallocating_next_unchecked(self.alloc.clone()) })
+            Some(unsafe {
+                self.range.deallocating_next_unchecked(self.alloc.clone())
+            })
         }
     }
 
@@ -1817,14 +1878,21 @@ impl<K, V, A: AllocatorClone> IntoIter<K, V, A> {
     /// invalidated by further calls to this function and some others.
     fn dying_next_back(
         &mut self,
-    ) -> Option<Handle<NodeRef<marker::Dying, K, V, marker::LeafOrInternal>, marker::KV>> {
+    ) -> Option<
+        Handle<
+            NodeRef<marker::Dying, K, V, marker::LeafOrInternal>,
+            marker::KV,
+        >,
+    > {
         if self.length == 0 {
             self.range.deallocating_end(self.alloc.clone());
             None
         } else {
             self.length -= 1;
             // ignore-tidy-undocumented-unsafe
-            Some(unsafe { self.range.deallocating_next_back_unchecked(self.alloc.clone()) })
+            Some(unsafe {
+                self.range.deallocating_next_back_unchecked(self.alloc.clone())
+            })
         }
     }
 }
@@ -1854,7 +1922,6 @@ impl<K, V, A: AllocatorClone> ExactSizeIterator for IntoIter<K, V, A> {
         self.length
     }
 }
-
 
 impl<K, V, A: AllocatorClone> FusedIterator for IntoIter<K, V, A> {}
 
@@ -1899,7 +1966,6 @@ impl<K, V> ExactSizeIterator for Keys<'_, K, V> {
         self.inner.len()
     }
 }
-
 
 impl<K, V> FusedIterator for Keys<'_, K, V> {}
 
@@ -1950,7 +2016,6 @@ impl<K, V> ExactSizeIterator for Values<'_, K, V> {
     }
 }
 
-
 impl<K, V> FusedIterator for Values<'_, K, V> {}
 
 impl<K, V> Clone for Values<'_, K, V> {
@@ -1977,14 +2042,7 @@ impl<K, V> Default for Values<'_, K, V> {
 /// [`extract_if`]: BTreeMap::extract_if
 #[must_use = "iterators are lazy and do nothing unless consumed; \
     use `retain` or `extract_if().for_each(drop)` to remove and discard elements"]
-pub struct ExtractIf<
-    'a,
-    K,
-    V,
-    R,
-    F,
-    A: AllocatorClone = Global,
-> {
+pub struct ExtractIf<'a, K, V, R, F, A: AllocatorClone = Global> {
     pred: F,
     inner: ExtractIfInner<'a, K, V, R>,
     /// The BTreeMap will outlive this IntoIter so we don't care about drop order for `alloc`.
@@ -2002,7 +2060,9 @@ pub(super) struct ExtractIfInner<'a, K, V, R> {
     /// Contains a leaf edge preceding the next element to be returned, or the last leaf edge.
     /// Empty if the map has no root, if iteration went beyond the last leaf edge,
     /// or if a panic occurred in the predicate.
-    cur_leaf_edge: Option<Handle<NodeRef<marker::Mut<'a>, K, V, marker::Leaf>, marker::Edge>>,
+    cur_leaf_edge: Option<
+        Handle<NodeRef<marker::Mut<'a>, K, V, marker::Leaf>, marker::Edge>,
+    >,
     /// Range over which iteration was requested.  We don't need the left side, but we
     /// can't extract the right side without requiring K: Clone.
     range: R,
@@ -2015,7 +2075,9 @@ where
     A: AllocatorClone,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ExtractIf").field("peek", &self.inner.peek()).finish_non_exhaustive()
+        f.debug_struct("ExtractIf")
+            .field("peek", &self.inner.peek())
+            .finish_non_exhaustive()
     }
 }
 
@@ -2044,7 +2106,11 @@ impl<'a, K, V, R> ExtractIfInner<'a, K, V, R> {
     }
 
     /// Implementation of a typical `ExtractIf::next` method, given the predicate.
-    pub(super) fn next<F, A: AllocatorClone>(&mut self, pred: &mut F, alloc: A) -> Option<(K, V)>
+    pub(super) fn next<F, A: AllocatorClone>(
+        &mut self,
+        pred: &mut F,
+        alloc: A,
+    ) -> Option<(K, V)>
     where
         K: PartialOrd,
         R: RangeBounds<K>,
@@ -2068,7 +2134,9 @@ impl<'a, K, V, R> ExtractIfInner<'a, K, V, R> {
                     || {
                         // SAFETY: we will touch the root in a way that will not
                         // invalidate the position returned.
-                        let root = unsafe { self.dormant_root.take().unwrap().awaken() };
+                        let root = unsafe {
+                            self.dormant_root.take().unwrap().awaken()
+                        };
                         root.pop_internal_level(alloc.clone());
                         self.dormant_root = Some(DormantMutRef::new(root).1);
                     },
@@ -2180,7 +2248,6 @@ impl<K, V> ExactSizeIterator for ValuesMut<'_, K, V> {
     }
 }
 
-
 impl<K, V> FusedIterator for ValuesMut<'_, K, V> {}
 
 impl<K, V> Default for ValuesMut<'_, K, V> {
@@ -2238,7 +2305,6 @@ impl<K, V, A: AllocatorClone> ExactSizeIterator for IntoKeys<K, V, A> {
     }
 }
 
-
 impl<K, V, A: AllocatorClone> FusedIterator for IntoKeys<K, V, A> {}
 
 impl<K, V, A> Default for IntoKeys<K, V, A>
@@ -2284,7 +2350,6 @@ impl<K, V, A: AllocatorClone> ExactSizeIterator for IntoValues<K, V, A> {
         self.inner.len()
     }
 }
-
 
 impl<K, V, A: AllocatorClone> FusedIterator for IntoValues<K, V, A> {}
 
@@ -2379,7 +2444,9 @@ impl<K: Ord, V, A: AllocatorClone> Extend<(K, V)> for BTreeMap<K, V, A> {
     }
 }
 
-impl<'a, K: Ord + Copy, V: Copy, A: AllocatorClone> Extend<(&'a K, &'a V)> for BTreeMap<K, V, A> {
+impl<'a, K: Ord + Copy, V: Copy, A: AllocatorClone> Extend<(&'a K, &'a V)>
+    for BTreeMap<K, V, A>
+{
     fn extend<I: IntoIterator<Item = (&'a K, &'a V)>>(&mut self, iter: I) {
         self.extend(iter.into_iter().map(|(&key, &value)| (key, value)));
     }
@@ -2401,7 +2468,9 @@ impl<K, V> Default for BTreeMap<K, V> {
     }
 }
 
-impl<K: PartialEq, V: PartialEq, A: AllocatorClone> PartialEq for BTreeMap<K, V, A> {
+impl<K: PartialEq, V: PartialEq, A: AllocatorClone> PartialEq
+    for BTreeMap<K, V, A>
+{
     fn eq(&self, other: &BTreeMap<K, V, A>) -> bool {
         self.len() == other.len() && self.iter().zip(other).all(|(a, b)| a == b)
     }
@@ -2409,7 +2478,9 @@ impl<K: PartialEq, V: PartialEq, A: AllocatorClone> PartialEq for BTreeMap<K, V,
 
 impl<K: Eq, V: Eq, A: AllocatorClone> Eq for BTreeMap<K, V, A> {}
 
-impl<K: PartialOrd, V: PartialOrd, A: AllocatorClone> PartialOrd for BTreeMap<K, V, A> {
+impl<K: PartialOrd, V: PartialOrd, A: AllocatorClone> PartialOrd
+    for BTreeMap<K, V, A>
+{
     #[inline]
     fn partial_cmp(&self, other: &BTreeMap<K, V, A>) -> Option<Ordering> {
         self.iter().partial_cmp(other.iter())
@@ -2508,11 +2579,7 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// ```
     /// use iddqd_btree::BTreeMap;
     ///
-    /// let mut map = BTreeMap::from([
-    ///    ("a", 1),
-    ///    ("b", 2),
-    ///    ("c", 3),
-    /// ]);
+    /// let mut map = BTreeMap::from([("a", 1), ("b", 2), ("c", 3)]);
     ///
     /// // add 10 to the value if the key isn't "a"
     /// for (key, value) in map.iter_mut() {
@@ -2525,9 +2592,17 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
         if let Some(root) = &mut self.root {
             let full_range = root.borrow_valmut().full_range();
 
-            IterMut { range: full_range, length: self.length, _marker: PhantomData }
+            IterMut {
+                range: full_range,
+                length: self.length,
+                _marker: PhantomData,
+            }
         } else {
-            IterMut { range: LazyLeafRange::none(), length: 0, _marker: PhantomData }
+            IterMut {
+                range: LazyLeafRange::none(),
+                length: 0,
+                _marker: PhantomData,
+            }
         }
     }
 
@@ -2583,8 +2658,7 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// }
     ///
     /// let values: Vec<String> = a.values().cloned().collect();
-    /// assert_eq!(values, [String::from("hello!"),
-    ///                     String::from("goodbye!")]);
+    /// assert_eq!(values, [String::from("hello!"), String::from("goodbye!")]);
     /// ```
     pub fn values_mut(&mut self) -> ValuesMut<'_, K, V> {
         ValuesMut { inner: self.iter_mut() }
@@ -2639,16 +2713,10 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    ///
     /// use iddqd_btree::BTreeMap;
     /// use std::ops::Bound;
     ///
-    /// let map = BTreeMap::from([
-    ///     (1, "a"),
-    ///     (2, "b"),
-    ///     (3, "c"),
-    ///     (4, "d"),
-    /// ]);
+    /// let map = BTreeMap::from([(1, "a"), (2, "b"), (3, "c"), (4, "d")]);
     ///
     /// let cursor = map.lower_bound(Bound::Included(&2));
     /// assert_eq!(cursor.peek_prev(), Some((&1, &"a")));
@@ -2690,16 +2758,10 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    ///
     /// use iddqd_btree::BTreeMap;
     /// use std::ops::Bound;
     ///
-    /// let mut map = BTreeMap::from([
-    ///     (1, "a"),
-    ///     (2, "b"),
-    ///     (3, "c"),
-    ///     (4, "d"),
-    /// ]);
+    /// let mut map = BTreeMap::from([(1, "a"), (2, "b"), (3, "c"), (4, "d")]);
     ///
     /// let mut cursor = map.lower_bound_mut(Bound::Included(&2));
     /// assert_eq!(cursor.peek_prev(), Some((&1, &mut "a")));
@@ -2713,7 +2775,10 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// assert_eq!(cursor.peek_prev(), None);
     /// assert_eq!(cursor.peek_next(), Some((&1, &mut "a")));
     /// ```
-    pub fn lower_bound_mut<Q: ?Sized>(&mut self, bound: Bound<&Q>) -> CursorMut<'_, K, V, A>
+    pub fn lower_bound_mut<Q: ?Sized>(
+        &mut self,
+        bound: Bound<&Q>,
+    ) -> CursorMut<'_, K, V, A>
     where
         K: Borrow<Q> + Ord,
         Q: Ord,
@@ -2758,16 +2823,10 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    ///
     /// use iddqd_btree::BTreeMap;
     /// use std::ops::Bound;
     ///
-    /// let map = BTreeMap::from([
-    ///     (1, "a"),
-    ///     (2, "b"),
-    ///     (3, "c"),
-    ///     (4, "d"),
-    /// ]);
+    /// let map = BTreeMap::from([(1, "a"), (2, "b"), (3, "c"), (4, "d")]);
     ///
     /// let cursor = map.upper_bound(Bound::Included(&3));
     /// assert_eq!(cursor.peek_prev(), Some((&3, &"c")));
@@ -2809,16 +2868,10 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// # Examples
     ///
     /// ```
-    ///
     /// use iddqd_btree::BTreeMap;
     /// use std::ops::Bound;
     ///
-    /// let mut map = BTreeMap::from([
-    ///     (1, "a"),
-    ///     (2, "b"),
-    ///     (3, "c"),
-    ///     (4, "d"),
-    /// ]);
+    /// let mut map = BTreeMap::from([(1, "a"), (2, "b"), (3, "c"), (4, "d")]);
     ///
     /// let mut cursor = map.upper_bound_mut(Bound::Included(&3));
     /// assert_eq!(cursor.peek_prev(), Some((&3, &mut "c")));
@@ -2832,7 +2885,10 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     /// assert_eq!(cursor.peek_prev(), Some((&4, &mut "d")));
     /// assert_eq!(cursor.peek_next(), None);
     /// ```
-    pub fn upper_bound_mut<Q: ?Sized>(&mut self, bound: Bound<&Q>) -> CursorMut<'_, K, V, A>
+    pub fn upper_bound_mut<Q: ?Sized>(
+        &mut self,
+        bound: Bound<&Q>,
+    ) -> CursorMut<'_, K, V, A>
     where
         K: Borrow<Q> + Ord,
         Q: Ord,
@@ -2873,7 +2929,9 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
 /// A `Cursor` is created with the [`BTreeMap::lower_bound`] and [`BTreeMap::upper_bound`] methods.
 pub struct Cursor<'a, K: 'a, V: 'a> {
     // If current is None then it means the tree has not been allocated yet.
-    current: Option<Handle<NodeRef<marker::Immut<'a>, K, V, marker::Leaf>, marker::Edge>>,
+    current: Option<
+        Handle<NodeRef<marker::Immut<'a>, K, V, marker::Leaf>, marker::Edge>,
+    >,
     root: Option<&'a node::Root<K, V>>,
 }
 
@@ -2902,12 +2960,7 @@ impl<K: Debug, V: Debug> Debug for Cursor<'_, K, V> {
 ///
 /// A `CursorMut` is created with the [`BTreeMap::lower_bound_mut`] and [`BTreeMap::upper_bound_mut`]
 /// methods.
-pub struct CursorMut<
-    'a,
-    K: 'a,
-    V: 'a,
-    A = Global,
-> {
+pub struct CursorMut<'a, K: 'a, V: 'a, A = Global> {
     inner: CursorMutKey<'a, K, V, A>,
 }
 
@@ -2938,14 +2991,11 @@ impl<K: Debug, V: Debug, A> Debug for CursorMut<'_, K, V, A> {
 ///
 /// * The key of the newly inserted element must be unique in the tree.
 /// * All keys in the tree must remain in sorted order.
-pub struct CursorMutKey<
-    'a,
-    K: 'a,
-    V: 'a,
-    A = Global,
-> {
+pub struct CursorMutKey<'a, K: 'a, V: 'a, A = Global> {
     // If current is None then it means the tree has not been allocated yet.
-    current: Option<Handle<NodeRef<marker::Mut<'a>, K, V, marker::Leaf>, marker::Edge>>,
+    current: Option<
+        Handle<NodeRef<marker::Mut<'a>, K, V, marker::Leaf>, marker::Edge>,
+    >,
     root: DormantMutRef<'a, Option<node::Root<K, V>>>,
     length: &'a mut usize,
     alloc: &'a mut A,
@@ -3137,7 +3187,8 @@ impl<'a, K, V, A> CursorMutKey<'a, K, V, A> {
     pub fn peek_next(&mut self) -> Option<(&mut K, &mut V)> {
         let current = self.current.as_mut()?;
         // SAFETY: We're not using this to mutate the tree.
-        let kv = unsafe { current.reborrow_mut() }.next_kv().ok()?.into_kv_mut();
+        let kv =
+            unsafe { current.reborrow_mut() }.next_kv().ok()?.into_kv_mut();
         Some(kv)
     }
 
@@ -3148,7 +3199,10 @@ impl<'a, K, V, A> CursorMutKey<'a, K, V, A> {
     pub fn peek_prev(&mut self) -> Option<(&mut K, &mut V)> {
         let current = self.current.as_mut()?;
         // SAFETY: We're not using this to mutate the tree.
-        let kv = unsafe { current.reborrow_mut() }.next_back_kv().ok()?.into_kv_mut();
+        let kv = unsafe { current.reborrow_mut() }
+            .next_back_kv()
+            .ok()?
+            .into_kv_mut();
         Some(kv)
     }
 
@@ -3191,7 +3245,8 @@ impl<'a, K: Ord, V, A: AllocatorClone> CursorMutKey<'a, K, V, A> {
                 debug_assert!(root.is_none());
                 let mut node = NodeRef::new_leaf(self.alloc.clone());
                 // SAFETY: We don't touch the root while the handle is alive.
-                let handle = unsafe { node.borrow_mut().push_with_handle(key, value) };
+                let handle =
+                    unsafe { node.borrow_mut().push_with_handle(key, value) };
                 *root = Some(node.forget_type());
                 *self.length += 1;
                 self.current = Some(handle.left_edge());
@@ -3200,13 +3255,15 @@ impl<'a, K: Ord, V, A: AllocatorClone> CursorMutKey<'a, K, V, A> {
             Some(current) => current,
         };
 
-        let handle = edge.insert_recursing(key, value, self.alloc.clone(), |ins| {
-            drop(ins.left);
-            // SAFETY: The handle to the newly inserted value is always on a
-            // leaf node, so adding a new root node doesn't invalidate it.
-            let root = unsafe { self.root.reborrow().as_mut().unwrap() };
-            root.push_internal_level(self.alloc.clone()).push(ins.kv.0, ins.kv.1, ins.right)
-        });
+        let handle =
+            edge.insert_recursing(key, value, self.alloc.clone(), |ins| {
+                drop(ins.left);
+                // SAFETY: The handle to the newly inserted value is always on a
+                // leaf node, so adding a new root node doesn't invalidate it.
+                let root = unsafe { self.root.reborrow().as_mut().unwrap() };
+                root.push_internal_level(self.alloc.clone())
+                    .push(ins.kv.0, ins.kv.1, ins.right)
+            });
         self.current = Some(handle.left_edge());
         *self.length += 1;
     }
@@ -3233,7 +3290,9 @@ impl<'a, K: Ord, V, A: AllocatorClone> CursorMutKey<'a, K, V, A> {
                         // Tree is empty, allocate a new root.
                         let mut node = NodeRef::new_leaf(self.alloc.clone());
                         // SAFETY: We don't touch the root while the handle is alive.
-                        let handle = unsafe { node.borrow_mut().push_with_handle(key, value) };
+                        let handle = unsafe {
+                            node.borrow_mut().push_with_handle(key, value)
+                        };
                         *root = Some(node.forget_type());
                         *self.length += 1;
                         self.current = Some(handle.right_edge());
@@ -3245,13 +3304,15 @@ impl<'a, K: Ord, V, A: AllocatorClone> CursorMutKey<'a, K, V, A> {
             Some(current) => current,
         };
 
-        let handle = edge.insert_recursing(key, value, self.alloc.clone(), |ins| {
-            drop(ins.left);
-            // SAFETY: The handle to the newly inserted value is always on a
-            // leaf node, so adding a new root node doesn't invalidate it.
-            let root = unsafe { self.root.reborrow().as_mut().unwrap() };
-            root.push_internal_level(self.alloc.clone()).push(ins.kv.0, ins.kv.1, ins.right)
-        });
+        let handle =
+            edge.insert_recursing(key, value, self.alloc.clone(), |ins| {
+                drop(ins.left);
+                // SAFETY: The handle to the newly inserted value is always on a
+                // leaf node, so adding a new root node doesn't invalidate it.
+                let root = unsafe { self.root.reborrow().as_mut().unwrap() };
+                root.push_internal_level(self.alloc.clone())
+                    .push(ins.kv.0, ins.kv.1, ins.right)
+            });
         self.current = Some(handle.right_edge());
         *self.length += 1;
     }
@@ -3266,7 +3327,11 @@ impl<'a, K: Ord, V, A: AllocatorClone> CursorMutKey<'a, K, V, A> {
     /// (if any), or if it not less than the key after the cursor (if any),
     /// then an [`UnorderedKeyError`] is returned since this would
     /// invalidate the [`Ord`] invariant between the keys of the map.
-    pub fn insert_after(&mut self, key: K, value: V) -> Result<(), UnorderedKeyError> {
+    pub fn insert_after(
+        &mut self,
+        key: K,
+        value: V,
+    ) -> Result<(), UnorderedKeyError> {
         if let Some((prev, _)) = self.peek_prev() {
             if &key <= prev {
                 return Err(UnorderedKeyError {});
@@ -3294,7 +3359,11 @@ impl<'a, K: Ord, V, A: AllocatorClone> CursorMutKey<'a, K, V, A> {
     /// (if any), or if it not less than the key after the cursor (if any),
     /// then an [`UnorderedKeyError`] is returned since this would
     /// invalidate the [`Ord`] invariant between the keys of the map.
-    pub fn insert_before(&mut self, key: K, value: V) -> Result<(), UnorderedKeyError> {
+    pub fn insert_before(
+        &mut self,
+        key: K,
+        value: V,
+    ) -> Result<(), UnorderedKeyError> {
         if let Some((prev, _)) = self.peek_prev() {
             if &key <= prev {
                 return Err(UnorderedKeyError {});
@@ -3328,7 +3397,10 @@ impl<'a, K: Ord, V, A: AllocatorClone> CursorMutKey<'a, K, V, A> {
             // This should be unwrap(), but that doesn't work because NodeRef
             // doesn't implement Debug. The condition is checked above.
             .ok()?
-            .remove_kv_tracking(|| emptied_internal_root = true, self.alloc.clone());
+            .remove_kv_tracking(
+                || emptied_internal_root = true,
+                self.alloc.clone(),
+            );
         self.current = Some(pos);
         *self.length -= 1;
         if emptied_internal_root {
@@ -3356,7 +3428,10 @@ impl<'a, K: Ord, V, A: AllocatorClone> CursorMutKey<'a, K, V, A> {
             // This should be unwrap(), but that doesn't work because NodeRef
             // doesn't implement Debug. The condition is checked above.
             .ok()?
-            .remove_kv_tracking(|| emptied_internal_root = true, self.alloc.clone());
+            .remove_kv_tracking(
+                || emptied_internal_root = true,
+                self.alloc.clone(),
+            );
         self.current = Some(pos);
         *self.length -= 1;
         if emptied_internal_root {
@@ -3416,7 +3491,11 @@ impl<'a, K: Ord, V, A: AllocatorClone> CursorMut<'a, K, V, A> {
     /// (if any), or if it not less than the key after the cursor (if any),
     /// then an [`UnorderedKeyError`] is returned since this would
     /// invalidate the [`Ord`] invariant between the keys of the map.
-    pub fn insert_after(&mut self, key: K, value: V) -> Result<(), UnorderedKeyError> {
+    pub fn insert_after(
+        &mut self,
+        key: K,
+        value: V,
+    ) -> Result<(), UnorderedKeyError> {
         self.inner.insert_after(key, value)
     }
 
@@ -3430,7 +3509,11 @@ impl<'a, K: Ord, V, A: AllocatorClone> CursorMut<'a, K, V, A> {
     /// (if any), or if it not less than the key after the cursor (if any),
     /// then an [`UnorderedKeyError`] is returned since this would
     /// invalidate the [`Ord`] invariant between the keys of the map.
-    pub fn insert_before(&mut self, key: K, value: V) -> Result<(), UnorderedKeyError> {
+    pub fn insert_before(
+        &mut self,
+        key: K,
+        value: V,
+    ) -> Result<(), UnorderedKeyError> {
         self.inner.insert_before(key, value)
     }
 

@@ -1,7 +1,8 @@
-use std::cmp::Ordering;
-use std::fmt::Debug;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering::SeqCst;
+use std::{
+    cmp::Ordering,
+    fmt::Debug,
+    sync::atomic::{AtomicUsize, Ordering::SeqCst},
+};
 
 /// A blueprint for crash test dummy instances that monitor particular events.
 /// Some instances may be configured to panic at some point.
