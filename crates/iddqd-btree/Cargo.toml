@@ -1,0 +1,21 @@
+[package]
+name = "iddqd-btree"
+version = "0.1.0"
+description = "A fork of the standard library's BTreeMap with external comparators, used by iddqd."
+readme = "README.md"
+documentation = "https://docs.rs/iddqd-btree"
+repository = "https://github.com/oxidecomputer/iddqd"
+keywords = ["btree", "btreemap", "comparator", "no-std"]
+categories = ["data-structures", "no-std"]
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[package.metadata.cargo-sync-rdme.badge.badges]
+license = true
+crates-io = true
+docs-rs = true
+rust-version = true
