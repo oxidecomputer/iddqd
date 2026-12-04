@@ -2,9 +2,9 @@
 //! with an external comparator.
 //!
 //! Unlike the hash maps, the `cfg(soteria)` build keeps the *real* table under
-//! proof — std `BTreeMap`, the thread-local comparator, the lifetime
-//! `transmute`, and the `AtomicU32` index cells. At these scales the B-tree
-//! never exceeds a single leaf node, so Soteria can execute it directly.
+//! proof — iddqd-btree's `BTree` and the comparator closures passed to it.
+//! At these scales the B-tree never exceeds a single leaf node, so Soteria can
+//! execute it directly.
 
 use crate::params::{SEQ_KEYS, SEQ_OPS, nondet_u8_below};
 use core::{

@@ -544,6 +544,7 @@ dependencies = [
  "foldhash",
  "hashbrown 0.17.1",
  "hegeltest",
+ "iddqd-btree",
  "iddqd-test-base",
  "iddqd-test-utils",
  "postcard",
