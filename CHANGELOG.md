@@ -3,6 +3,10 @@
 <!-- next-header -->
 ## Unreleased - ReleaseDate
 
+### Added
+
+- `IdOrdMap::try_reserve`, matching the other maps. Like `IdOrdMap::reserve`, it only reserves capacity for items, since the B-tree index can't reserve capacity ahead of time.
+
 ## [0.5.1] - 2026-12-04
 
 ### Added

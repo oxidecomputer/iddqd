@@ -515,6 +515,20 @@ impl IdOrdMapMachine {
     }
 
     #[rule]
+    fn reserve(&mut self, tc: TestCase) {
+        let additional = tc.draw(gs::integers::<usize>().max_value(255));
+        self.map.reserve(additional);
+        self.check_valid(CompactnessChange::NoChange);
+    }
+
+    #[rule]
+    fn try_reserve(&mut self, tc: TestCase) {
+        let additional = tc.draw(gs::integers::<usize>().max_value(255));
+        let _ = self.map.try_reserve(additional);
+        self.check_valid(CompactnessChange::NoChange);
+    }
+
+    #[rule]
     fn shrink_to_fit(&mut self, _: TestCase) {
         self.map.shrink_to_fit();
         self.check_valid(CompactnessChange::BecomesCompact);
