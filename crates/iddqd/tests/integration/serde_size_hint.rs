@@ -1,7 +1,9 @@
 use iddqd::{
-    BiHashMap, IdHashMap, IdOrdMap, TriHashMap, bi_hash_map::BiHashMapAsMap,
-    id_hash_map::IdHashMapAsMap, id_ord_map::IdOrdMapAsMap,
-    tri_hash_map::TriHashMapAsMap,
+    BiHashMap, IdHashMap, IdOrdMap, TriHashMap,
+    bi_hash_map::{BiHashMapAsMap, BiHashMapAsSeq},
+    id_hash_map::{IdHashMapAsMap, IdHashMapAsSeq},
+    id_ord_map::{IdOrdMapAsMap, IdOrdMapAsSeq},
+    tri_hash_map::{TriHashMapAsMap, TriHashMapAsSeq},
 };
 use iddqd_test_utils::test_item::TestItem;
 use serde::{
@@ -129,5 +131,25 @@ fn huge_size_hint_does_not_preallocate() {
     let map =
         TriHashMapAsMap::<TestItem>::deserialize(LyingDeserializer(Shape::Map))
             .expect("deserialized empty TriHashMap from map");
+    assert_eq!(map.len(), 0);
+
+    let map =
+        IdHashMapAsSeq::<TestItem>::deserialize(LyingDeserializer(Shape::Seq))
+            .expect("deserialized empty IdHashMap from seq");
+    assert_eq!(map.len(), 0);
+
+    let map =
+        IdOrdMapAsSeq::<TestItem>::deserialize(LyingDeserializer(Shape::Seq))
+            .expect("deserialized empty IdOrdMap from seq");
+    assert_eq!(map.len(), 0);
+
+    let map =
+        BiHashMapAsSeq::<TestItem>::deserialize(LyingDeserializer(Shape::Seq))
+            .expect("deserialized empty BiHashMap from seq");
+    assert_eq!(map.len(), 0);
+
+    let map =
+        TriHashMapAsSeq::<TestItem>::deserialize(LyingDeserializer(Shape::Seq))
+            .expect("deserialized empty TriHashMap from seq");
     assert_eq!(map.len(), 0);
 }

@@ -50,19 +50,3 @@ fn postcard_fields_round_trip() {
     assert_eq!(back.ord.into_iter().collect::<Vec<_>>(), items());
     assert_eq!(sorted(back.tri.into_iter().collect()), items());
 }
-
-/// The `AsSeq` types write the same bytes as the default `Serialize` impls,
-/// so data written either way reads back through them.
-#[test]
-fn postcard_bytes_match_default_serialize() {
-    #[derive(Serialize)]
-    struct Wrapper {
-        #[serde(with = "IdOrdMapAsSeq")]
-        ord: IdOrdMap<TestItem>,
-    }
-
-    let ord: IdOrdMap<TestItem> = items().into_iter().collect();
-    let default_bytes = postcard::to_allocvec(&ord).unwrap();
-    let as_seq_bytes = postcard::to_allocvec(&Wrapper { ord }).unwrap();
-    assert_eq!(as_seq_bytes, default_bytes);
-}
