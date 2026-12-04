@@ -226,7 +226,9 @@ impl<K, V> NodeRef<marker::Owned, K, V, marker::Leaf> {
 
     fn from_new_leaf<A: AllocatorClone>(leaf: Box<LeafNode<K, V>, A>) -> Self {
         // The allocator must be dropped, not leaked.  See also `BTreeMap::alloc`.
-        let (node, _alloc) = Box::into_non_null_with_allocator(leaf);
+        let (node, _alloc) = Box::into_raw_with_allocator(leaf);
+        // ignore-tidy-undocumented-unsafe
+        let node = unsafe { NonNull::new_unchecked(node) };
         NodeRef { height: 0, node, _marker: PhantomData }
     }
 }
@@ -246,7 +248,9 @@ impl<K, V> NodeRef<marker::Owned, K, V, marker::Internal> {
         height: NonZero<usize>,
     ) -> Self {
         // The allocator must be dropped, not leaked.  See also `BTreeMap::alloc`.
-        let (node, _alloc) = Box::into_non_null_with_allocator(internal);
+        let (node, _alloc) = Box::into_raw_with_allocator(internal);
+        // ignore-tidy-undocumented-unsafe
+        let node = unsafe { NonNull::new_unchecked(node) };
         let mut this = NodeRef { height: height.into(), node: node.cast(), _marker: PhantomData };
         this.borrow_mut().correct_all_childrens_parent_links();
         this
@@ -401,7 +405,7 @@ impl<'a, K: 'a, V: 'a, Type> NodeRef<marker::Immut<'a>, K, V, Type> {
     pub(super) fn keys(&self) -> &[K] {
         let leaf = self.into_leaf();
         // ignore-tidy-undocumented-unsafe
-        unsafe { leaf.keys.get_unchecked(..usize::from(leaf.len)).assume_init_ref() }
+        unsafe { core::slice::from_raw_parts(leaf.keys.as_ptr().cast::<K>(), usize::from(leaf.len)) }
     }
 }
 
@@ -550,9 +554,9 @@ impl<'a, K, V, Type> NodeRef<marker::ValMut<'a>, K, V, Type> {
         let keys: *const [_] = keys;
         let vals: *mut [_] = vals;
         // ignore-tidy-undocumented-unsafe
-        let key = unsafe { (&*keys.get_unchecked(idx)).assume_init_ref() };
+        let key = unsafe { (&*keys.cast::<MaybeUninit<K>>().add(idx)).assume_init_ref() };
         // ignore-tidy-undocumented-unsafe
-        let val = unsafe { (&mut *vals.get_unchecked_mut(idx)).assume_init_mut() };
+        let val = unsafe { (&mut *vals.cast::<MaybeUninit<V>>().add(idx)).assume_init_mut() };
         (key, val)
     }
 }
@@ -1104,24 +1108,33 @@ impl<'a, K: 'a, V: 'a> Handle<NodeRef<marker::Mut<'a>, K, V, marker::Leaf>, mark
             (Some(split), handle) => (split.forget_node_type(), handle),
         };
 
+        // From here until the loop ends, `split.right` and `split.kv` hold
+        // elements that are in neither the tree nor the map's length. Splitting
+        // a parent allocates, and `handle_alloc_error` is documented as allowed
+        // to unwind [1]. If it did, those elements would be leaked while the
+        // length still counted them, and the iterators trust the length without
+        // checking it. So we abort instead of unwinding.
+        //
+        // [1] https://doc.rust-lang.org/std/alloc/fn.handle_alloc_error.html
+        let guard = crate::abort::AbortOnDrop;
         loop {
             split = match split.left.ascend() {
                 Ok(parent) => {
                     match parent.insert(split.kv.0, split.kv.1, split.right, alloc.clone()) {
-                        // SAFETY: we have finished splitting and can now re-awaken the
-                        // handle to the inserted element.
-                        None => return unsafe { handle.awaken() },
+                        None => break,
                         Some(split) => split.forget_node_type(),
                     }
                 }
                 Err(root) => {
                     split_root(SplitResult { left: root, ..split });
-                    // SAFETY: we have finished splitting and can now re-awaken the
-                    // handle to the inserted element.
-                    return unsafe { handle.awaken() };
+                    break;
                 }
             };
         }
+        mem::forget(guard);
+        // SAFETY: we have finished splitting and can now re-awaken the
+        // handle to the inserted element.
+        unsafe { handle.awaken() }
     }
 }
 
