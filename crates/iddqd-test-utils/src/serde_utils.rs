@@ -2,8 +2,19 @@
 
 use crate::test_item::{ItemMap, MapKind, TestItem};
 use iddqd::internal::ValidateCompact;
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 use std::collections::BTreeMap;
+
+struct SerializeAsSeq<'a, M>(&'a M);
+
+impl<M: ItemMap<TestItem>> Serialize for SerializeAsSeq<'_, M> {
+    fn serialize<S: Serializer>(
+        &self,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        M::serialize_as_seq(self.0, serializer)
+    }
+}
 
 pub fn assert_serialize_roundtrip<M>(values: Vec<TestItem>)
 where
@@ -44,6 +55,16 @@ where
     )
     .unwrap();
     let postcard_bytes = postcard::to_allocvec(&map).unwrap();
+    assert_eq!(
+        serde_json::to_string(&SerializeAsSeq(&map)).unwrap(),
+        serialized,
+        "AsSeq serializer writes the same JSON as the Serialize impl"
+    );
+    assert_eq!(
+        postcard::to_allocvec(&SerializeAsSeq(&map)).unwrap(),
+        postcard_bytes,
+        "AsSeq serializer writes the same postcard bytes as the Serialize impl"
+    );
     let deserialized_as_seq_postcard = M::deserialize_as_seq(
         &mut postcard::Deserializer::from_bytes(&postcard_bytes),
     )

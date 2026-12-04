@@ -387,6 +387,14 @@ pub trait ItemMap<T>: Clone {
         D: serde::de::Deserializer<'a>,
         T: fmt::Debug + serde::de::Deserialize<'a>;
     #[cfg(feature = "serde")]
+    fn serialize_as_seq<Ser>(
+        &self,
+        serializer: Ser,
+    ) -> Result<Ser::Ok, Ser::Error>
+    where
+        Ser: serde::Serializer,
+        T: serde::Serialize;
+    #[cfg(feature = "serde")]
     fn deserialize_as_seq<'a, D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: serde::de::Deserializer<'a>,
@@ -476,6 +484,18 @@ impl<T: Clone + BiHashItem> ItemMap<T> for BiHashMap<T, HashBuilder, Alloc> {
         T: fmt::Debug + serde::de::Deserialize<'a>,
     {
         bi_hash_map::BiHashMapAsMap::deserialize(deserializer)
+    }
+
+    #[cfg(feature = "serde")]
+    fn serialize_as_seq<Ser>(
+        &self,
+        serializer: Ser,
+    ) -> Result<Ser::Ok, Ser::Error>
+    where
+        Ser: serde::Serializer,
+        T: serde::Serialize,
+    {
+        bi_hash_map::BiHashMapAsSeq::serialize(self, serializer)
     }
 
     #[cfg(feature = "serde")]
@@ -607,6 +627,18 @@ where
     }
 
     #[cfg(feature = "serde")]
+    fn serialize_as_seq<Ser>(
+        &self,
+        serializer: Ser,
+    ) -> Result<Ser::Ok, Ser::Error>
+    where
+        Ser: serde::Serializer,
+        T: serde::Serialize,
+    {
+        id_hash_map::IdHashMapAsSeq::serialize(self, serializer)
+    }
+
+    #[cfg(feature = "serde")]
     fn deserialize_as_seq<'a, D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: serde::de::Deserializer<'a>,
@@ -717,6 +749,18 @@ where
         T: fmt::Debug + serde::de::Deserialize<'a>,
     {
         id_ord_map::IdOrdMapAsMap::deserialize(deserializer)
+    }
+
+    #[cfg(feature = "serde")]
+    fn serialize_as_seq<Ser>(
+        &self,
+        serializer: Ser,
+    ) -> Result<Ser::Ok, Ser::Error>
+    where
+        Ser: serde::Serializer,
+        T: serde::Serialize,
+    {
+        id_ord_map::IdOrdMapAsSeq::serialize(self, serializer)
     }
 
     #[cfg(feature = "serde")]
@@ -836,6 +880,18 @@ where
         T: fmt::Debug + serde::de::Deserialize<'a>,
     {
         tri_hash_map::TriHashMapAsMap::deserialize(deserializer)
+    }
+
+    #[cfg(feature = "serde")]
+    fn serialize_as_seq<Ser>(
+        &self,
+        serializer: Ser,
+    ) -> Result<Ser::Ok, Ser::Error>
+    where
+        Ser: serde::Serializer,
+        T: serde::Serialize,
+    {
+        tri_hash_map::TriHashMapAsSeq::serialize(self, serializer)
     }
 
     #[cfg(feature = "serde")]

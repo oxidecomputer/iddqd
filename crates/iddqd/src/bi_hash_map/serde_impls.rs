@@ -127,8 +127,14 @@ impl<
     A: Clone + Allocator,
 > BiHashMap<T, S, A>
 {
-    /// Deserializes from a list of items, allocating new storage within the
-    /// provided allocator.
+    /// Deserializes from a sequence or a map of items, allocating new storage
+    /// within the provided allocator.
+    ///
+    /// Like the `Deserialize` impl, this method calls
+    /// [`Deserializer::deserialize_any`]. Formats that are not self-describing,
+    /// such as postcard and bincode, do not support `deserialize_any`.
+    /// [`BiHashMapAsSeq`] works with those formats, but only with the default
+    /// hasher and allocator.
     pub fn deserialize_in<D: Deserializer<'de>>(
         deserializer: D,
         alloc: A,
@@ -143,8 +149,14 @@ impl<
         })
     }
 
-    /// Deserializes from a list of items, with the given hasher, using the
-    /// default allocator.
+    /// Deserializes from a sequence or a map of items, with the given hasher,
+    /// using the default allocator.
+    ///
+    /// Like the `Deserialize` impl, this method calls
+    /// [`Deserializer::deserialize_any`]. Formats that are not self-describing,
+    /// such as postcard and bincode, do not support `deserialize_any`.
+    /// [`BiHashMapAsSeq`] works with those formats, but only with the default
+    /// hasher and allocator.
     pub fn deserialize_with_hasher<D: Deserializer<'de>>(
         deserializer: D,
         hasher: S,
@@ -159,8 +171,14 @@ impl<
         })
     }
 
-    /// Deserializes from a list of items, with the given hasher, and allocating
-    /// new storage within the provided allocator.
+    /// Deserializes from a sequence or a map of items, with the given hasher,
+    /// and allocating new storage within the provided allocator.
+    ///
+    /// Like the `Deserialize` impl, this method calls
+    /// [`Deserializer::deserialize_any`]. Formats that are not self-describing,
+    /// such as postcard and bincode, do not support `deserialize_any`.
+    /// [`BiHashMapAsSeq`] works with those formats, but only with the default
+    /// hasher and allocator.
     pub fn deserialize_with_hasher_in<D: Deserializer<'de>>(
         deserializer: D,
         hasher: S,
