@@ -5,7 +5,7 @@
 ![License: MIT OR Apache-2.0](https://img.shields.io/crates/l/iddqd.svg?)
 [![crates.io](https://img.shields.io/crates/v/iddqd.svg?logo=rust)](https://crates.io/crates/iddqd)
 [![docs.rs](https://img.shields.io/docsrs/iddqd.svg?logo=docs.rs)](https://docs.rs/iddqd)
-[![Rust: ^1.88.0](https://img.shields.io/badge/rust-^1.88.0-93450a.svg?logo=rust)](https://doc.rust-lang.org/cargo/reference/manifest.html#the-rust-version-field)
+[![Rust: ^1.88.0](https://img.shields.io/badge/rust-%5E1.88.0-93450a.svg?logo=rust)](https://doc.rust-lang.org/cargo/reference/manifest.html#the-rust-version-field)
 <!-- cargo-sync-rdme ]] -->
 <!-- cargo-sync-rdme rustdoc [[ -->
 Maps where keys are borrowed from values.
@@ -408,13 +408,13 @@ code](https://doomwiki.org/wiki/Doom_cheat_codes) in the classic video game
 [`TriHashItem`]: https://docs.rs/iddqd/0.5.0/iddqd/tri_hash_map/trait_defs/trait.TriHashItem.html "trait iddqd::tri_hash_map::trait_defs::TriHashItem"
 [`foldhash`]: https://docs.rs/foldhash/0.2.0/foldhash/index.html "mod foldhash"
 [`Borrow`]: https://doc.rust-lang.org/stable/core/borrow/trait.Borrow.html "trait core::borrow::Borrow"
-[`Equivalent`]: https://docs.rs/equivalent/1.0.2/equivalent/trait.Equivalent.html "trait equivalent::Equivalent"
-[`Comparable`]: https://docs.rs/equivalent/1.0.2/equivalent/trait.Comparable.html "trait equivalent::Comparable"
+[`Equivalent`]: https://docs.rs/equivalent/1.0.3/equivalent/trait.Equivalent.html "trait equivalent::Equivalent"
+[`Comparable`]: https://docs.rs/equivalent/1.0.3/equivalent/trait.Comparable.html "trait equivalent::Comparable"
 [`alloc`]: https://doc.rust-lang.org/stable/alloc/index.html "mod alloc"
 [`allocator_api2`]: https://docs.rs/allocator-api2/0.2.21/allocator_api2/index.html "mod allocator_api2"
-[`daft`]: https://docs.rs/daft/0.1.5/daft/index.html "mod daft"
-[`proptest`]: https://docs.rs/proptest/1.7.0/proptest/index.html "mod proptest"
-[`Arbitrary`]: https://docs.rs/proptest/1.7.0/proptest/arbitrary/traits/trait.Arbitrary.html "trait proptest::arbitrary::traits::Arbitrary"
+[`daft`]: https://docs.rs/daft/0.1.8/daft/index.html "mod daft"
+[`proptest`]: https://docs.rs/proptest/1.12.0/proptest/index.html "mod proptest"
+[`Arbitrary`]: https://docs.rs/proptest/1.12.0/proptest/arbitrary/traits/trait.Arbitrary.html "trait proptest::arbitrary::traits::Arbitrary"
 [`schemars`]: https://crates.io/crates/schemars
 [automatic replacement]: https://github.com/oxidecomputer/iddqd/blob/main/crates/iddqd-extended-examples/examples/typify-types.rs
 [`typify`]: https://crates.io/crates/typify
