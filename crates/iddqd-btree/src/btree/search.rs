@@ -1,12 +1,11 @@
-use core::borrow::Borrow;
-use core::cmp::Ordering;
-use core::ops::{Bound, RangeBounds};
-
+use super::node::{ForceResult::*, Handle, NodeRef, marker};
 use SearchBound::*;
 use SearchResult::*;
-
-use super::node::ForceResult::*;
-use super::node::{Handle, NodeRef, marker};
+use core::{
+    borrow::Borrow,
+    cmp::Ordering,
+    ops::{Bound, RangeBounds},
+};
 
 pub(super) enum SearchBound<T> {
     /// An inclusive bound to look for, just like `Bound::Included(T)`.
@@ -39,7 +38,9 @@ pub(super) enum IndexResult {
     Edge(usize),
 }
 
-impl<BorrowType: marker::BorrowType, K, V> NodeRef<BorrowType, K, V, marker::LeafOrInternal> {
+impl<BorrowType: marker::BorrowType, K, V>
+    NodeRef<BorrowType, K, V, marker::LeafOrInternal>
+{
     /// Looks up a given key in a (sub)tree headed by the node, recursively.
     /// Returns a `Found` with the handle of the matching KV, if any. Otherwise,
     /// returns a `GoDown` with the handle of the leaf edge where the key belongs.
@@ -107,14 +108,19 @@ impl<BorrowType: marker::BorrowType, K, V> NodeRef<BorrowType, K, V, marker::Lea
         match (start, end) {
             (Bound::Excluded(s), Bound::Excluded(e)) if s == e => {
                 if is_set {
-                    panic!("range start and end are equal and excluded in BTreeSet")
+                    panic!(
+                        "range start and end are equal and excluded in BTreeSet"
+                    )
                 } else {
-                    panic!("range start and end are equal and excluded in BTreeMap")
+                    panic!(
+                        "range start and end are equal and excluded in BTreeMap"
+                    )
                 }
             }
-            (Bound::Included(s) | Bound::Excluded(s), Bound::Included(e) | Bound::Excluded(e))
-                if s > e =>
-            {
+            (
+                Bound::Included(s) | Bound::Excluded(s),
+                Bound::Included(e) | Bound::Excluded(e),
+            ) if s > e => {
                 if is_set {
                     panic!("range start is greater than range end in BTreeSet")
                 } else {
@@ -126,7 +132,8 @@ impl<BorrowType: marker::BorrowType, K, V> NodeRef<BorrowType, K, V, marker::Lea
         let mut lower_bound = SearchBound::from_range(start);
         let mut upper_bound = SearchBound::from_range(end);
         loop {
-            let (lower_edge_idx, lower_child_bound) = self.find_lower_bound_index(lower_bound);
+            let (lower_edge_idx, lower_child_bound) =
+                self.find_lower_bound_index(lower_bound);
             let (upper_edge_idx, upper_child_bound) =
                 // ignore-tidy-undocumented-unsafe
                 unsafe { self.find_upper_bound_index(upper_bound, lower_edge_idx) };
@@ -182,7 +189,8 @@ impl<BorrowType: marker::BorrowType, K, V> NodeRef<BorrowType, K, V, marker::Lea
         K: Borrow<Q>,
     {
         // ignore-tidy-undocumented-unsafe
-        let (edge_idx, bound) = unsafe { self.find_upper_bound_index(bound, 0) };
+        let (edge_idx, bound) =
+            unsafe { self.find_upper_bound_index(bound, 0) };
         // ignore-tidy-undocumented-unsafe
         let edge = unsafe { Handle::new_edge(self, edge_idx) };
         (edge, bound)
@@ -210,7 +218,9 @@ impl<BorrowType, K, V, Type> NodeRef<BorrowType, K, V, Type> {
             // ignore-tidy-undocumented-unsafe
             IndexResult::KV(idx) => Found(unsafe { Handle::new_kv(self, idx) }),
             // ignore-tidy-undocumented-unsafe
-            IndexResult::Edge(idx) => GoDown(unsafe { Handle::new_edge(self, idx) }),
+            IndexResult::Edge(idx) => {
+                GoDown(unsafe { Handle::new_edge(self, idx) })
+            }
         }
     }
 
@@ -222,7 +232,11 @@ impl<BorrowType, K, V, Type> NodeRef<BorrowType, K, V, Type> {
     ///
     /// # Safety
     /// `start_index` must be a valid edge index for the node.
-    unsafe fn find_key_index<Q: ?Sized>(&self, key: &Q, start_index: usize) -> IndexResult
+    unsafe fn find_key_index<Q: ?Sized>(
+        &self,
+        key: &Q,
+        start_index: usize,
+    ) -> IndexResult
     where
         Q: Ord,
         K: Borrow<Q>,
@@ -231,11 +245,17 @@ impl<BorrowType, K, V, Type> NodeRef<BorrowType, K, V, Type> {
         let keys = node.keys();
         debug_assert!(start_index <= keys.len());
         // ignore-tidy-undocumented-unsafe
-        for (offset, k) in unsafe { keys.get_unchecked(start_index..) }.iter().enumerate() {
+        for (offset, k) in
+            unsafe { keys.get_unchecked(start_index..) }.iter().enumerate()
+        {
             match key.cmp(k.borrow()) {
                 Ordering::Greater => {}
-                Ordering::Equal => return IndexResult::KV(start_index + offset),
-                Ordering::Less => return IndexResult::Edge(start_index + offset),
+                Ordering::Equal => {
+                    return IndexResult::KV(start_index + offset);
+                }
+                Ordering::Less => {
+                    return IndexResult::Edge(start_index + offset);
+                }
             }
         }
         IndexResult::Edge(keys.len())
@@ -286,15 +306,19 @@ impl<BorrowType, K, V, Type> NodeRef<BorrowType, K, V, Type> {
     {
         match bound {
             // ignore-tidy-undocumented-unsafe
-            Included(key) => match unsafe { self.find_key_index(key, start_index) } {
-                IndexResult::KV(idx) => (idx + 1, AllExcluded),
-                IndexResult::Edge(idx) => (idx, bound),
-            },
+            Included(key) => {
+                match unsafe { self.find_key_index(key, start_index) } {
+                    IndexResult::KV(idx) => (idx + 1, AllExcluded),
+                    IndexResult::Edge(idx) => (idx, bound),
+                }
+            }
             // ignore-tidy-undocumented-unsafe
-            Excluded(key) => match unsafe { self.find_key_index(key, start_index) } {
-                IndexResult::KV(idx) => (idx, AllIncluded),
-                IndexResult::Edge(idx) => (idx, bound),
-            },
+            Excluded(key) => {
+                match unsafe { self.find_key_index(key, start_index) } {
+                    IndexResult::KV(idx) => (idx, AllIncluded),
+                    IndexResult::Edge(idx) => (idx, bound),
+                }
+            }
             AllIncluded => (self.len(), AllIncluded),
             AllExcluded => (start_index, AllExcluded),
         }

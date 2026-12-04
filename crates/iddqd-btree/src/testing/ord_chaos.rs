@@ -1,8 +1,9 @@
-use std::cell::Cell;
-use std::cmp::Ordering::{self, *};
-use std::ptr;
-
 use crate::string::String;
+use std::{
+    cell::Cell,
+    cmp::Ordering::{self, *},
+    ptr,
+};
 
 // Minimal type with an `Ord` implementation violating transitivity.
 #[derive(Debug)]

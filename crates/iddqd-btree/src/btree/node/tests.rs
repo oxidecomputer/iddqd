@@ -1,10 +1,9 @@
-use super::super::navigate;
-use super::*;
-use crate::alloc::Global;
-use crate::fmt::Debug;
-use crate::string::String;
+use super::{super::navigate, *};
+use crate::{alloc::Global, fmt::Debug, string::String};
 
-impl<'a, K: 'a, V: 'a> NodeRef<marker::Immut<'a>, K, V, marker::LeafOrInternal> {
+impl<'a, K: 'a, V: 'a>
+    NodeRef<marker::Immut<'a>, K, V, marker::LeafOrInternal>
+{
     // Asserts that the back pointer in each reachable node points to its parent.
     pub(crate) fn assert_back_pointers(self) {
         if let ForceResult::Internal(node) = self.force() {
@@ -66,7 +65,8 @@ fn test_splitpoint() {
 fn test_partial_eq() {
     let mut root1 = NodeRef::new_leaf(Global);
     root1.borrow_mut().push(1, ());
-    let mut root1 = NodeRef::new_internal(root1.forget_type(), Global).forget_type();
+    let mut root1 =
+        NodeRef::new_internal(root1.forget_type(), Global).forget_type();
     let root2 = Root::new(Global);
     root1.reborrow().assert_back_pointers();
     root2.reborrow().assert_back_pointers();
@@ -95,5 +95,8 @@ fn test_sizes() {
     assert_eq!(size_of::<LeafNode<(), ()>>(), 16);
     assert_eq!(size_of::<LeafNode<i64, i64>>(), 16 + CAPACITY * 2 * 8);
     assert_eq!(size_of::<InternalNode<(), ()>>(), 16 + (CAPACITY + 1) * 8);
-    assert_eq!(size_of::<InternalNode<i64, i64>>(), 16 + (CAPACITY * 3 + 1) * 8);
+    assert_eq!(
+        size_of::<InternalNode<i64, i64>>(),
+        16 + (CAPACITY * 3 + 1) * 8
+    );
 }
