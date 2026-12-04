@@ -1,0 +1,689 @@
+use super::{
+    super::search::SearchResult::*, BTreeMap, IntoValues, Values, ValuesMut,
+    entry as map_entry,
+};
+use core::{cmp::Ordering, fmt, iter::FusedIterator};
+
+/// An ordered set based on a B-Tree with an external comparator.
+///
+/// Unlike std's [`BTreeSet`] or [`BTreeMap`], this tree does not use or require
+/// [`Ord`] for its elements. Instead, methods that need to perform ordering
+/// accept a comparator function, similar to [`slice::binary_search_by`].
+///
+/// It is a logic error for an item's ordering relative to any other item, as
+/// determined by the provided comparator function, to change while it is in the
+/// set. The behavior resulting from such a logic error is not specified, but
+/// will be encapsulated to the `BTree` that observed the logic error and not
+/// result in undefined behavior. This could include panics, incorrect results,
+/// aborts, memory leaks, and non-termination.
+///
+/// # Examples
+///
+/// ```
+/// use iddqd_btree::{BTree, Entry};
+///
+/// let mut tree: BTree<&str> = BTree::new();
+///
+/// // There is no `insert` method. To insert an element, use `entry`, then
+/// // `insert` if vacant.
+/// for name in ["cherry", "apple", "banana"] {
+///     match tree.entry(|stored| stored.cmp(&name)) {
+///         Entry::Vacant(entry) => {
+///             entry.insert(name);
+///         }
+///         Entry::Occupied(_) => panic!("{name} is already in the tree"),
+///     }
+/// }
+///
+/// // Iteration follows the order defined by the comparator.
+/// assert_eq!(
+///     tree.iter().collect::<Vec<_>>(),
+///     [&"apple", &"banana", &"cherry"]
+/// );
+///
+/// assert_eq!(tree.find(|stored| stored.cmp(&"banana")), Some(&"banana"));
+/// assert_eq!(tree.find(|stored| stored.cmp(&"durian")), None);
+/// ```
+///
+/// An example showing external comparators. Here, the tree holds indexes into a
+/// separate array. (This is roughly how `iddqd` uses `BTree`.)
+///
+/// ```
+/// use iddqd_btree::{BTree, Entry};
+///
+/// let names = ["cherry", "apple", "banana"];
+///
+/// let mut by_name: BTree<usize> = BTree::new();
+/// for index in 0..names.len() {
+///     let entry = by_name.entry(|&stored| names[stored].cmp(names[index]));
+///     if let Entry::Vacant(entry) = entry {
+///         entry.insert(index);
+///     }
+/// }
+///
+/// assert_eq!(by_name.iter().collect::<Vec<_>>(), [&1, &2, &0]);
+/// assert_eq!(by_name.find(|&stored| names[stored].cmp("banana")), Some(&2));
+/// ```
+///
+/// [`BTreeSet`]: real_alloc::collections::BTreeSet
+/// [`BTreeMap`]: real_alloc::collections::BTreeMap
+/// [`slice::binary_search_by`]: slice::binary_search_by
+#[derive(Clone)]
+pub struct BTree<T> {
+    // Elements are stored as the values of a `BTreeMap` with `()` keys. Storing
+    // elements as values lets `iter_mut` reuse `BTreeMap::values_mut`.
+    pub(super) map: BTreeMap<(), T>,
+}
+
+impl<T> BTree<T> {
+    /// Makes a new, empty `BTree`.
+    /// Does not allocate anything on its own.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use iddqd_btree::BTree;
+    ///
+    /// let tree: BTree<u32> = BTree::new();
+    /// assert!(tree.is_empty());
+    /// ```
+    pub const fn new() -> Self {
+        Self { map: BTreeMap::new() }
+    }
+
+    /// Returns the number of elements in the set.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use iddqd_btree::{BTree, Entry};
+    ///
+    /// let mut tree: BTree<u32> = BTree::new();
+    /// assert_eq!(tree.len(), 0);
+    ///
+    /// if let Entry::Vacant(entry) = tree.entry(|stored| stored.cmp(&1)) {
+    ///     entry.insert(1);
+    /// }
+    /// assert_eq!(tree.len(), 1);
+    /// ```
+    pub const fn len(&self) -> usize {
+        self.map.len()
+    }
+
+    /// Returns `true` if the set contains no elements.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use iddqd_btree::{BTree, Entry};
+    ///
+    /// let mut tree: BTree<u32> = BTree::new();
+    /// assert!(tree.is_empty());
+    ///
+    /// if let Entry::Vacant(entry) = tree.entry(|stored| stored.cmp(&1)) {
+    ///     entry.insert(1);
+    /// }
+    /// assert!(!tree.is_empty());
+    /// ```
+    pub const fn is_empty(&self) -> bool {
+        self.map.is_empty()
+    }
+
+    /// Clears the set, removing all elements.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use iddqd_btree::{BTree, Entry};
+    ///
+    /// let mut tree: BTree<u32> = BTree::new();
+    /// for value in [3, 1, 2] {
+    ///     if let Entry::Vacant(entry) = tree.entry(|stored| stored.cmp(&value)) {
+    ///         entry.insert(value);
+    ///     }
+    /// }
+    ///
+    /// tree.clear();
+    /// assert!(tree.is_empty());
+    /// ```
+    pub fn clear(&mut self) {
+        self.map.clear();
+    }
+
+    /// Searches the set with a comparator function, and returns a reference to
+    /// the matching element, if any.
+    ///
+    /// The comparator function should return an order code that indicates
+    /// whether its argument is `Less` than, `Equal` to, or `Greater` than the
+    /// desired target. If the comparator function does not implement an order
+    /// consistent with the order of the set, the returned result is unspecified
+    /// and meaningless.
+    ///
+    /// If the comparator function uses a broader equivalence class than the
+    /// comparator function used to store the element, any of the elements in the
+    /// equivalence class may be returned.
+    ///
+    /// If the comparator function panics, the panic propagates and the set is
+    /// left unchanged.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use iddqd_btree::{BTree, Entry};
+    ///
+    /// let mut tree: BTree<(u32, &str)> = BTree::new();
+    ///
+    /// // Fill the tree with pairs, ordered by the first element (the number).
+    /// for pair in [(3, "three"), (1, "one"), (2, "two")] {
+    ///     if let Entry::Vacant(entry) = tree.entry(|stored| stored.0.cmp(&pair.0))
+    ///     {
+    ///         entry.insert(pair);
+    ///     }
+    /// }
+    ///
+    /// // Search by the number in each pair.
+    /// assert_eq!(tree.find(|stored| stored.0.cmp(&2)), Some(&(2, "two")));
+    /// assert_eq!(tree.find(|stored| stored.0.cmp(&4)), None);
+    /// ```
+    pub fn find<'a, F>(&'a self, cmp: F) -> Option<&'a T>
+    where
+        F: FnMut(&'a T) -> Ordering,
+    {
+        let root = self.map.root.as_ref()?.reborrow();
+        match root.search_tree_by_immut(cmp) {
+            Found(handle) => Some(handle.into_kv().1),
+            GoDown(_) => None,
+        }
+    }
+
+    /// Gets the entry that a comparator function finds in the set, for in-place
+    /// manipulation.
+    ///
+    /// The comparator function has the same semantics as [`find`](Self::find).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use iddqd_btree::{BTree, Entry};
+    ///
+    /// let mut counts: BTree<(&str, u32)> = BTree::new();
+    ///
+    /// // Count how many times each word occurs.
+    /// for word in ["a", "b", "a", "c", "a", "b"] {
+    ///     match counts.entry(|stored| stored.0.cmp(word)) {
+    ///         Entry::Occupied(mut entry) => entry.get_mut().1 += 1,
+    ///         Entry::Vacant(entry) => {
+    ///             entry.insert((word, 1));
+    ///         }
+    ///     }
+    /// }
+    /// assert_eq!(
+    ///     counts.iter().collect::<Vec<_>>(),
+    ///     [&("a", 3), &("b", 2), &("c", 1)],
+    /// );
+    ///
+    /// // With an occupied entry, you can also remove the corresponding element.
+    /// if let Entry::Occupied(entry) = counts.entry(|stored| stored.0.cmp("b")) {
+    ///     assert_eq!(entry.remove(), ("b", 2));
+    /// }
+    /// assert_eq!(counts.len(), 2);
+    /// ```
+    pub fn entry<F>(&mut self, cmp: F) -> Entry<'_, T>
+    where
+        F: FnMut(&T) -> Ordering,
+    {
+        match self.map.entry_by((), cmp) {
+            map_entry::Entry::Occupied(inner) => {
+                Entry::Occupied(OccupiedEntry { inner })
+            }
+            map_entry::Entry::Vacant(inner) => {
+                Entry::Vacant(VacantEntry { inner })
+            }
+        }
+    }
+
+    /// Returns a reference to the first element in the set, if any.
+    /// This element is always the minimum of all elements in the set.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use iddqd_btree::{BTree, Entry};
+    ///
+    /// let mut tree: BTree<u32> = BTree::new();
+    /// assert_eq!(tree.first(), None);
+    ///
+    /// for value in [3, 1, 2] {
+    ///     if let Entry::Vacant(entry) = tree.entry(|stored| stored.cmp(&value)) {
+    ///         entry.insert(value);
+    ///     }
+    /// }
+    /// assert_eq!(tree.first(), Some(&1));
+    /// ```
+    pub fn first(&self) -> Option<&T> {
+        self.map.first_key_value().map(|((), value)| value)
+    }
+
+    /// Returns a reference to the last element in the set, if any.
+    /// This element is always the maximum of all elements in the set.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use iddqd_btree::{BTree, Entry};
+    ///
+    /// let mut tree: BTree<u32> = BTree::new();
+    /// assert_eq!(tree.last(), None);
+    ///
+    /// for value in [3, 1, 2] {
+    ///     if let Entry::Vacant(entry) = tree.entry(|stored| stored.cmp(&value)) {
+    ///         entry.insert(value);
+    ///     }
+    /// }
+    /// assert_eq!(tree.last(), Some(&3));
+    /// ```
+    pub fn last(&self) -> Option<&T> {
+        self.map.last_key_value().map(|((), value)| value)
+    }
+
+    /// Retains only the elements specified by the predicate.
+    ///
+    /// In other words, remove all elements `e` for which `f(&mut e)` returns
+    /// `false`. The elements are visited in ascending order.
+    ///
+    /// The predicate is allowed to change retained elements. Changing an
+    /// element must not change its relative sort order. Doing so is a logic
+    /// error, as described in the type-level documentation for `BTree`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use iddqd_btree::{BTree, Entry};
+    ///
+    /// let mut tree: BTree<u32> = BTree::new();
+    /// for value in 0..8 {
+    ///     if let Entry::Vacant(entry) = tree.entry(|stored| stored.cmp(&value)) {
+    ///         entry.insert(value);
+    ///     }
+    /// }
+    ///
+    /// // Keep only the even numbers.
+    /// tree.retain(|value| *value % 2 == 0);
+    /// assert_eq!(tree.iter().collect::<Vec<_>>(), [&0, &2, &4, &6]);
+    ///
+    /// // Change the elements. Halving every element keeps them in the same
+    /// // order.
+    /// tree.retain(|value| {
+    ///     *value /= 2;
+    ///     true
+    /// });
+    /// assert_eq!(tree.iter().collect::<Vec<_>>(), [&0, &1, &2, &3]);
+    /// ```
+    pub fn retain<F>(&mut self, mut f: F)
+    where
+        F: FnMut(&mut T) -> bool,
+    {
+        self.map.retain(|(), value| f(value));
+    }
+
+    /// Gets an iterator that visits the elements in the `BTree` in ascending
+    /// order.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use iddqd_btree::{BTree, Entry};
+    ///
+    /// let mut tree: BTree<u32> = BTree::new();
+    /// for value in [3, 1, 2] {
+    ///     if let Entry::Vacant(entry) = tree.entry(|stored| stored.cmp(&value)) {
+    ///         entry.insert(value);
+    ///     }
+    /// }
+    ///
+    /// let mut iter = tree.iter();
+    /// assert_eq!(iter.next(), Some(&1));
+    /// assert_eq!(iter.next(), Some(&2));
+    /// assert_eq!(iter.next(), Some(&3));
+    /// assert_eq!(iter.next(), None);
+    /// ```
+    pub fn iter(&self) -> Iter<'_, T> {
+        Iter { inner: self.map.values() }
+    }
+
+    /// Gets a mutable iterator over the elements of the set, in ascending order.
+    ///
+    /// Changing an element must not change its relative sort order. Doing so is
+    /// a logic error, as described in the type-level documentation for `BTree`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use iddqd_btree::{BTree, Entry};
+    ///
+    /// let mut tree: BTree<u32> = BTree::new();
+    /// for value in [3, 1, 2] {
+    ///     if let Entry::Vacant(entry) = tree.entry(|stored| stored.cmp(&value)) {
+    ///         entry.insert(value);
+    ///     }
+    /// }
+    ///
+    /// // Adding the same amount to every element keeps them in the same order.
+    /// for value in tree.iter_mut() {
+    ///     *value += 10;
+    /// }
+    /// assert_eq!(tree.iter().collect::<Vec<_>>(), [&11, &12, &13]);
+    /// ```
+    pub fn iter_mut(&mut self) -> IterMut<'_, T> {
+        IterMut { inner: self.map.values_mut() }
+    }
+}
+
+impl<T> Default for BTree<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T: fmt::Debug> fmt::Debug for BTree<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
+}
+
+impl<'a, T> IntoIterator for &'a BTree<T> {
+    type Item = &'a T;
+    type IntoIter = Iter<'a, T>;
+
+    fn into_iter(self) -> Iter<'a, T> {
+        self.iter()
+    }
+}
+
+impl<'a, T> IntoIterator for &'a mut BTree<T> {
+    type Item = &'a mut T;
+    type IntoIter = IterMut<'a, T>;
+
+    fn into_iter(self) -> IterMut<'a, T> {
+        self.iter_mut()
+    }
+}
+
+impl<T> IntoIterator for BTree<T> {
+    type Item = T;
+    type IntoIter = IntoIter<T>;
+
+    fn into_iter(self) -> IntoIter<T> {
+        IntoIter { inner: self.map.into_values() }
+    }
+}
+
+/// A view into a single entry in a set, which may either be vacant or
+/// occupied.
+///
+/// This `enum` is constructed from the [`entry`] method on [`BTree`].
+///
+/// [`entry`]: BTree::entry
+pub enum Entry<'a, T> {
+    /// An occupied entry.
+    Occupied(OccupiedEntry<'a, T>),
+    /// A vacant entry.
+    Vacant(VacantEntry<'a, T>),
+}
+
+impl<T: fmt::Debug> fmt::Debug for Entry<'_, T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Entry::Occupied(entry) => {
+                f.debug_tuple("Entry").field(entry).finish()
+            }
+            Entry::Vacant(entry) => {
+                f.debug_tuple("Entry").field(entry).finish()
+            }
+        }
+    }
+}
+
+/// A view into an occupied entry in a `BTree`.
+/// It is part of the [`Entry`] enum.
+pub struct OccupiedEntry<'a, T> {
+    inner: map_entry::OccupiedEntry<'a, (), T>,
+}
+
+impl<'a, T> OccupiedEntry<'a, T> {
+    /// Gets a reference to the element in the entry.
+    pub fn get(&self) -> &T {
+        self.inner.get()
+    }
+
+    /// Gets a mutable reference to the element in the entry.
+    ///
+    /// If you need a reference to the `OccupiedEntry` that may outlive the
+    /// destruction of the `Entry` value, see [`into_mut`].
+    ///
+    /// [`into_mut`]: OccupiedEntry::into_mut
+    pub fn get_mut(&mut self) -> &mut T {
+        self.inner.get_mut()
+    }
+
+    /// Converts the entry into a mutable reference to its element.
+    ///
+    /// If you need multiple references to the `OccupiedEntry`, see [`get_mut`].
+    ///
+    /// [`get_mut`]: OccupiedEntry::get_mut
+    pub fn into_mut(self) -> &'a mut T {
+        self.inner.into_mut()
+    }
+
+    /// Takes the element of the entry out of the set, and returns it.
+    pub fn remove(self) -> T {
+        self.inner.remove()
+    }
+}
+
+impl<T: fmt::Debug> fmt::Debug for OccupiedEntry<'_, T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("OccupiedEntry").field(self.get()).finish()
+    }
+}
+
+/// A view into a vacant entry in a `BTree`.
+/// It is part of the [`Entry`] enum.
+pub struct VacantEntry<'a, T> {
+    inner: map_entry::VacantEntry<'a, (), T>,
+}
+
+impl<'a, T> VacantEntry<'a, T> {
+    /// Sets the element of the entry to `value`, and returns a mutable reference
+    /// to it.
+    ///
+    /// `value` must be correctly positioned according to the set's order. If
+    /// this is not the case, then this is a logic error, as described on
+    /// `BTree`.
+    pub fn insert(self, value: T) -> &'a mut T {
+        self.inner.insert(value)
+    }
+}
+
+impl<T> fmt::Debug for VacantEntry<'_, T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("VacantEntry")
+    }
+}
+
+/// An iterator over the items of a `BTree`.
+///
+/// This `struct` is created by the [`iter`] method on [`BTree`].
+/// See its documentation for more.
+///
+/// [`iter`]: BTree::iter
+#[must_use = "iterators are lazy and do nothing unless consumed"]
+pub struct Iter<'a, T> {
+    inner: Values<'a, (), T>,
+}
+
+impl<T> Clone for Iter<'_, T> {
+    fn clone(&self) -> Self {
+        Self { inner: self.inner.clone() }
+    }
+}
+
+impl<T> Default for Iter<'_, T> {
+    fn default() -> Self {
+        Self { inner: Values::default() }
+    }
+}
+
+impl<T: fmt::Debug> fmt::Debug for Iter<'_, T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.inner.fmt(f)
+    }
+}
+
+impl<'a, T> Iterator for Iter<'a, T> {
+    type Item = &'a T;
+
+    #[inline]
+    fn next(&mut self) -> Option<&'a T> {
+        self.inner.next()
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.inner.size_hint()
+    }
+
+    fn last(self) -> Option<&'a T> {
+        self.inner.last()
+    }
+}
+
+impl<T> DoubleEndedIterator for Iter<'_, T> {
+    #[inline]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.inner.next_back()
+    }
+}
+
+impl<T> ExactSizeIterator for Iter<'_, T> {
+    #[inline]
+    fn len(&self) -> usize {
+        self.inner.len()
+    }
+}
+
+impl<T> FusedIterator for Iter<'_, T> {}
+
+/// A mutable iterator over the items of a `BTree`.
+///
+/// This `struct` is created by the [`iter_mut`] method on [`BTree`]. See its
+/// documentation for more.
+///
+/// [`iter_mut`]: BTree::iter_mut
+#[must_use = "iterators are lazy and do nothing unless consumed"]
+pub struct IterMut<'a, T> {
+    inner: ValuesMut<'a, (), T>,
+}
+
+impl<T> Default for IterMut<'_, T> {
+    fn default() -> Self {
+        Self { inner: ValuesMut::default() }
+    }
+}
+
+impl<T: fmt::Debug> fmt::Debug for IterMut<'_, T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.inner.fmt(f)
+    }
+}
+
+impl<'a, T> Iterator for IterMut<'a, T> {
+    type Item = &'a mut T;
+
+    #[inline]
+    fn next(&mut self) -> Option<&'a mut T> {
+        self.inner.next()
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.inner.size_hint()
+    }
+
+    fn last(self) -> Option<&'a mut T> {
+        self.inner.last()
+    }
+}
+
+impl<T> DoubleEndedIterator for IterMut<'_, T> {
+    #[inline]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.inner.next_back()
+    }
+}
+
+impl<T> ExactSizeIterator for IterMut<'_, T> {
+    #[inline]
+    fn len(&self) -> usize {
+        self.inner.len()
+    }
+}
+
+impl<T> FusedIterator for IterMut<'_, T> {}
+
+/// An owning iterator over the items of a `BTree` in ascending order.
+///
+/// This `struct` is created by the [`into_iter`] method on [`BTree`]
+/// (provided by the [`IntoIterator`] trait). See its documentation for more.
+///
+/// [`into_iter`]: BTree#method.into_iter
+#[must_use = "iterators are lazy and do nothing unless consumed"]
+pub struct IntoIter<T> {
+    inner: IntoValues<(), T>,
+}
+
+impl<T> Default for IntoIter<T> {
+    fn default() -> Self {
+        Self { inner: IntoValues::default() }
+    }
+}
+
+impl<T: fmt::Debug> fmt::Debug for IntoIter<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.inner.fmt(f)
+    }
+}
+
+impl<T> Iterator for IntoIter<T> {
+    type Item = T;
+
+    #[inline]
+    fn next(&mut self) -> Option<T> {
+        self.inner.next()
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.inner.size_hint()
+    }
+
+    fn last(self) -> Option<T> {
+        self.inner.last()
+    }
+}
+
+impl<T> DoubleEndedIterator for IntoIter<T> {
+    #[inline]
+    fn next_back(&mut self) -> Option<T> {
+        self.inner.next_back()
+    }
+}
+
+impl<T> ExactSizeIterator for IntoIter<T> {
+    #[inline]
+    fn len(&self) -> usize {
+        self.inner.len()
+    }
+}
+
+impl<T> FusedIterator for IntoIter<T> {}

@@ -23,6 +23,7 @@ use core::{
 };
 
 mod entry;
+pub(crate) mod tree;
 
 use Entry::*;
 pub use entry::{Entry, OccupiedEntry, OccupiedError, VacantEntry};
@@ -1449,6 +1450,41 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
         }
     }
 
+    /// Gets the entry that a comparator function finds in the map, for in-place
+    /// manipulation.
+    ///
+    /// `key` is only stored in a vacant entry.
+    pub(super) fn entry_by<F>(&mut self, key: K, cmp: F) -> Entry<'_, K, V, A>
+    where
+        F: FnMut(&V) -> Ordering,
+    {
+        let (map, dormant_map) = DormantMutRef::new(self);
+        match map.root {
+            None => Vacant(VacantEntry {
+                key,
+                handle: None,
+                dormant_map,
+                alloc: (*map.alloc).clone(),
+                _marker: PhantomData,
+            }),
+            Some(ref mut root) => match root.borrow_mut().search_tree_by(cmp) {
+                Found(handle) => Occupied(OccupiedEntry {
+                    handle,
+                    dormant_map,
+                    alloc: (*map.alloc).clone(),
+                    _marker: PhantomData,
+                }),
+                GoDown(handle) => Vacant(VacantEntry {
+                    key,
+                    handle: Some(handle),
+                    dormant_map,
+                    alloc: (*map.alloc).clone(),
+                    _marker: PhantomData,
+                }),
+            },
+        }
+    }
+
     /// Splits the collection into two at the given key. Returns everything after the given key,
     /// including the key. If the key is not present, the split will occur at the nearest
     /// greater key, or return an empty map if no such key exists.
@@ -1666,6 +1702,17 @@ impl<'a, K, V, A: AllocatorClone> IntoIterator for &'a BTreeMap<K, V, A> {
 impl<'a, K: 'a, V: 'a> Iterator for Iter<'a, K, V> {
     type Item = (&'a K, &'a V);
 
+    // std doesn't mark this `#[inline]`. Without it, rustc 1.100 left this as
+    // an out-of-line call in iddqd's `remap_indexes`, which walks the whole
+    // tree, and that made `IdOrdMap::shrink_to_fit` about 35% slower than it
+    // was with std's `BTreeMap`.
+    //
+    // The other per-element iterator methods here and in `tree.rs` (`next`,
+    // `next_back`, `size_hint` and `len`) are marked `#[inline]` as well. They
+    // were already being inlined when this one wasn't, so for them the
+    // attribute is a precaution, in the same spirit as hashbrown's
+    // `inline-more` feature.
+    #[inline]
     fn next(&mut self) -> Option<(&'a K, &'a V)> {
         if self.length == 0 {
             None
@@ -1702,6 +1749,7 @@ impl<'a, K: 'a, V: 'a> Iterator for Iter<'a, K, V> {
 impl<K, V> FusedIterator for Iter<'_, K, V> {}
 
 impl<'a, K: 'a, V: 'a> DoubleEndedIterator for Iter<'a, K, V> {
+    #[inline]
     fn next_back(&mut self) -> Option<(&'a K, &'a V)> {
         if self.length == 0 {
             None
@@ -1737,6 +1785,7 @@ impl<'a, K, V, A: AllocatorClone> IntoIterator for &'a mut BTreeMap<K, V, A> {
 impl<'a, K, V> Iterator for IterMut<'a, K, V> {
     type Item = (&'a K, &'a mut V);
 
+    #[inline]
     fn next(&mut self) -> Option<(&'a K, &'a mut V)> {
         if self.length == 0 {
             None
@@ -1771,6 +1820,7 @@ impl<'a, K, V> Iterator for IterMut<'a, K, V> {
 }
 
 impl<'a, K, V> DoubleEndedIterator for IterMut<'a, K, V> {
+    #[inline]
     fn next_back(&mut self) -> Option<(&'a K, &'a mut V)> {
         if self.length == 0 {
             None
@@ -1991,6 +2041,7 @@ impl<K, V> Default for Keys<'_, K, V> {
 impl<'a, K, V> Iterator for Values<'a, K, V> {
     type Item = &'a V;
 
+    #[inline]
     fn next(&mut self) -> Option<&'a V> {
         self.inner.next().map(|(_, v)| v)
     }
@@ -2005,6 +2056,7 @@ impl<'a, K, V> Iterator for Values<'a, K, V> {
 }
 
 impl<'a, K, V> DoubleEndedIterator for Values<'a, K, V> {
+    #[inline]
     fn next_back(&mut self) -> Option<&'a V> {
         self.inner.next_back().map(|(_, v)| v)
     }
@@ -2223,6 +2275,7 @@ impl<K, V> Default for RangeMut<'_, K, V> {
 impl<'a, K, V> Iterator for ValuesMut<'a, K, V> {
     type Item = &'a mut V;
 
+    #[inline]
     fn next(&mut self) -> Option<&'a mut V> {
         self.inner.next().map(|(_, v)| v)
     }
@@ -2237,6 +2290,7 @@ impl<'a, K, V> Iterator for ValuesMut<'a, K, V> {
 }
 
 impl<'a, K, V> DoubleEndedIterator for ValuesMut<'a, K, V> {
+    #[inline]
     fn next_back(&mut self) -> Option<&'a mut V> {
         self.inner.next_back().map(|(_, v)| v)
     }

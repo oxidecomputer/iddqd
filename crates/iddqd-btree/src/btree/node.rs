@@ -448,6 +448,31 @@ impl<'a, K: 'a, V: 'a, Type> NodeRef<marker::Immut<'a>, K, V, Type> {
             )
         }
     }
+
+    /// Borrows a view into the values stored in the node.
+    pub(super) fn vals(&self) -> &'a [V] {
+        let len = self.len();
+        // Create a reference to only the values, and not to the node as a
+        // whole. This follows the form that rust-lang/rust#167158 gives `keys`.
+        let leaf = Self::as_leaf_ptr(self);
+
+        // SAFETY: `leaf` points to an allocated `LeafNode`. `vals` is a field
+        // of it, so its address is inside that allocation.
+        let vals = unsafe { &raw const (*leaf).vals };
+
+        // SAFETY:
+        //
+        // * A node's `len` is at most `CAPACITY`, the length of `vals`.
+        // * `vals` points to the first `len` values of a properly aligned
+        //   node. The tree is borrowed for `'a`, so that node outlives `'a`.
+        // * The first `len` values of a node are initialized. (What about
+        //   `Dying`? This is not true in general for `Dying` nodes, but we
+        //   don't call this function for them.)
+        // * No `&mut V` to any of them exists. This crate never reborrows a
+        //   `ValMut` handle as an `Immut` one, and a `Mut` handle can't be
+        //   used while this reborrow of it is alive.
+        unsafe { core::slice::from_raw_parts(vals.cast::<V>(), len) }
+    }
 }
 
 impl<K, V> NodeRef<marker::Dying, K, V, marker::LeafOrInternal> {
