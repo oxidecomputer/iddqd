@@ -10,37 +10,19 @@
     rustdoc::broken_intra_doc_links,
     rustdoc::private_intra_doc_links
 )]
-// AllocatorClone is crate-private and only Global implements it, so users can't
-// pass their own allocator. That's deliberate, since std's B-tree isn't sound
-// with an allocator that unwinds.
-//
-// TODO: Stabilized allocators can't unwind either -- we should clean this up
-// when we port to them.
-#![allow(private_bounds, private_interfaces)]
 
 #[cfg_attr(test, macro_use)]
 extern crate alloc as real_alloc;
 #[cfg(test)]
 extern crate std;
 
-// Some vendored functions were only used by BTreeSet, which isn't vendored.
-// We're going to clean this up.
-#[allow(dead_code)]
 mod btree;
-// struct_with_counted_drop is only used by BTreeSet's tests, which aren't
-// vendored. Again, we're going to clean this up.
 #[cfg(test)]
-#[allow(unused)]
 mod testing;
-
-pub mod btree_map {
-    pub use crate::btree::map::*;
-}
 
 pub use btree::map::tree::{
     BTree, Entry, IntoIter, Iter, IterMut, OccupiedEntry, VacantEntry,
 };
-pub use btree_map::BTreeMap;
 
 // The modules below stand in for the paths std's B-tree uses inside liballoc
 // (`crate::alloc`, `crate::boxed`, and so on), so the vendored files need
@@ -62,10 +44,6 @@ mod alloc {
 
 mod boxed {
     pub(crate) use allocator_api2::boxed::Box;
-}
-
-mod vec {
-    pub(crate) use real_alloc::vec::Vec;
 }
 
 mod abort {
@@ -90,19 +68,4 @@ mod abort {
             abort()
         }
     }
-}
-
-#[cfg(test)]
-mod rc {
-    pub(crate) use real_alloc::rc::Rc;
-}
-
-#[cfg(test)]
-mod string {
-    pub(crate) use real_alloc::string::{String, ToString};
-}
-
-#[cfg(test)]
-mod fmt {
-    pub(crate) use core::fmt::*;
 }

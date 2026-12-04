@@ -1,6 +1,4 @@
-mod append;
 mod borrow;
-mod dedup_sorted_iter;
 mod fix;
 pub(super) mod map;
 mod mem;
@@ -8,4 +6,3 @@ mod navigate;
 mod node;
 mod remove;
 mod search;
-mod split;

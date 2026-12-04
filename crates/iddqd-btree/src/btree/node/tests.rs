@@ -1,5 +1,5 @@
-use super::{super::navigate, *};
-use crate::{alloc::Global, fmt::Debug, string::String};
+use super::*;
+use crate::alloc::Global;
 
 impl<'a, K: 'a, V: 'a>
     NodeRef<marker::Immut<'a>, K, V, marker::LeafOrInternal>
@@ -14,26 +14,6 @@ impl<'a, K: 'a, V: 'a>
                 child.assert_back_pointers();
             }
         }
-    }
-
-    // Renders a multi-line display of the keys in order and in tree hierarchy,
-    // picturing the tree growing sideways from its root on the left to its
-    // leaves on the right.
-    pub(crate) fn dump_keys(self) -> String
-    where
-        K: Debug,
-    {
-        let mut result = String::new();
-        self.visit_nodes_in_order(|pos| match pos {
-            navigate::Position::Leaf(leaf) => {
-                let depth = self.height();
-                let indent = "  ".repeat(depth);
-                result += &format!("\n{}{:?}", indent, leaf.keys());
-            }
-            navigate::Position::Internal(_) => {}
-            navigate::Position::InternalKV => {}
-        });
-        result
     }
 }
 

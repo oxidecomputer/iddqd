@@ -1,8 +1,15 @@
 use super::*;
-use crate::{BTree, Entry};
+use crate::{
+    BTree, Entry,
+    testing::crash_test::{CrashTestDummy, Panic},
+};
 use hegel::{TestCase, generators as gs};
 use iddqd_test_base::iter::collect_exact_size;
-use std::collections::BTreeSet as NaiveSet;
+use std::{
+    cell::Cell,
+    collections::BTreeSet as NaiveSet,
+    panic::{AssertUnwindSafe, UnwindSafe, catch_unwind},
+};
 
 fn insert<T: Ord>(tree: &mut BTree<T>, value: T) -> bool {
     match tree.entry(|stored| stored.cmp(&value)) {
@@ -32,6 +39,115 @@ fn check<T: Ord + Debug>(tree: &BTree<T>) {
             pair[1],
         );
     }
+}
+
+// Tests our value of MIN_INSERTS_HEIGHT_2. Failure may mean you just need to
+// adapt that value to match a change in node::CAPACITY or the choices made
+// during insertion, otherwise other test cases may fail or be less useful.
+#[test]
+fn levels() {
+    let mut tree = BTree::new();
+    check(&tree);
+    assert_eq!(tree.map.height(), None);
+    assert_eq!(tree.len(), 0);
+
+    insert(&mut tree, 0);
+    while tree.map.height() == Some(0) {
+        let last = *tree.last().unwrap();
+        insert(&mut tree, last + 1);
+    }
+    check(&tree);
+    // Structure:
+    // - 1 element in internal root node with 2 children
+    // - 6 elements in left leaf child
+    // - 5 elements in right leaf child
+    assert_eq!(tree.map.height(), Some(1));
+    assert_eq!(tree.len(), MIN_INSERTS_HEIGHT_1);
+
+    while tree.map.height() == Some(1) {
+        let last = *tree.last().unwrap();
+        insert(&mut tree, last + 1);
+    }
+    check(&tree);
+    // Structure:
+    // - 1 element in internal root node with 2 children
+    // - 6 elements in left internal child with 7 grandchildren
+    // - 42 elements in left child's 7 grandchildren with 6 elements each
+    // - 5 elements in right internal child with 6 grandchildren
+    // - 30 elements in right child's 5 first grandchildren with 6 elements each
+    // - 5 elements in right child's last grandchild
+    assert_eq!(tree.map.height(), Some(2));
+    assert_eq!(tree.len(), MIN_INSERTS_HEIGHT_2);
+}
+
+/// This is std's `test_basic_large`, ported to `BTree`.
+///
+/// The state machine below covers the same operations, but Miri is too slow to
+/// run it.
+#[test]
+fn basic_large() {
+    let mut tree = BTree::new();
+    // Miri is too slow
+    let size = if cfg!(miri) { MIN_INSERTS_HEIGHT_2 } else { 10000 };
+    let size = size + (size % 2); // round up to even number
+    assert_eq!(tree.len(), 0);
+
+    for i in 0..size {
+        assert!(insert(&mut tree, i));
+        assert_eq!(tree.len(), i + 1);
+    }
+    check(&tree);
+
+    assert_eq!(tree.first(), Some(&0));
+    assert_eq!(tree.last(), Some(&(size - 1)));
+
+    for i in 0..size {
+        assert_eq!(tree.find(|stored| stored.cmp(&i)), Some(&i));
+    }
+
+    for i in size..size * 2 {
+        assert_eq!(tree.find(|stored| stored.cmp(&i)), None);
+    }
+
+    for i in 0..size {
+        assert!(!insert(&mut tree, i));
+        assert_eq!(tree.len(), size);
+    }
+
+    let cloned = tree.clone();
+    check(&cloned);
+    let mut into_iter = cloned.into_iter();
+    for i in 0..size / 2 {
+        assert_eq!(into_iter.next(), Some(i));
+        assert_eq!(into_iter.next_back(), Some(size - 1 - i));
+    }
+    assert_eq!(into_iter.next(), None);
+
+    let mut partly_consumed = tree.clone().into_iter();
+    assert_eq!(partly_consumed.next(), Some(0));
+    assert_eq!(partly_consumed.next_back(), Some(size - 1));
+    drop(partly_consumed);
+
+    for i in 0..size / 2 {
+        assert_eq!(remove(&mut tree, &(i * 2)), Some(i * 2));
+        assert_eq!(tree.len(), size - i - 1);
+    }
+    check(&tree);
+
+    for i in 0..size / 2 {
+        assert_eq!(tree.find(|stored| stored.cmp(&(2 * i))), None);
+        assert_eq!(
+            tree.find(|stored| stored.cmp(&(2 * i + 1))),
+            Some(&(2 * i + 1))
+        );
+    }
+
+    for i in 0..size / 2 {
+        assert_eq!(remove(&mut tree, &(2 * i)), None);
+        assert_eq!(remove(&mut tree, &(2 * i + 1)), Some(2 * i + 1));
+        assert_eq!(tree.len(), size / 2 - i - 1);
+    }
+    check(&tree);
 }
 
 /// Tests that:
@@ -70,6 +186,17 @@ static EMPTY: BTree<u32> = BTree::new();
 const _: () = {
     assert!(EMPTY.len() == 0);
     assert!(EMPTY.is_empty());
+};
+
+// Checks that a `BTree` is `UnwindSafe` if its elements are `UnwindSafe`,
+// similar to `Vec`. (There is a mistake in std's `BTreeMap` where `K` and `V`
+// were required to be `RefUnwindSafe`. We don't repeat that mistake here.)
+//
+// `Cell<u32>` is `UnwindSafe` but not `RefUnwindSafe`, so this fails to compile
+// with the bounds std's `BTreeMap` uses.
+const _: () = {
+    const fn assert_unwind_safe<T: UnwindSafe>() {}
+    assert_unwind_safe::<BTree<Cell<u32>>>();
 };
 
 // Tests (under Miri) that there are no overlapping mutable references (or
@@ -303,6 +430,151 @@ impl BTreeMachine {
 fn proptest_ops(tc: TestCase) {
     let machine = BTreeMachine { tree: BTree::new(), naive: NaiveSet::new() };
     hegel::stateful::machine(machine).run(tc);
+}
+
+#[test]
+fn retain_pred_panic_leak() {
+    let a = CrashTestDummy::new(0);
+    let b = CrashTestDummy::new(1);
+    let c = CrashTestDummy::new(2);
+    let mut tree = BTree::new();
+    insert(&mut tree, a.spawn(Panic::Never));
+    insert(&mut tree, b.spawn(Panic::InQuery));
+    insert(&mut tree, c.spawn(Panic::InQuery));
+
+    catch_unwind(AssertUnwindSafe(|| tree.retain(|dummy| dummy.query(false))))
+        .unwrap_err();
+
+    assert_eq!(a.queried(), 1);
+    assert_eq!(b.queried(), 1);
+    assert_eq!(c.queried(), 0);
+    assert_eq!(a.dropped(), 1);
+    assert_eq!(b.dropped(), 0);
+    assert_eq!(c.dropped(), 0);
+    assert_eq!(tree.len(), 2);
+    assert_eq!(tree.first().unwrap().id(), 1);
+    assert_eq!(tree.last().unwrap().id(), 2);
+    check(&tree);
+}
+
+#[test]
+fn retain_drop_panic_leak() {
+    let a = CrashTestDummy::new(0);
+    let b = CrashTestDummy::new(1);
+    let c = CrashTestDummy::new(2);
+    let mut tree = BTree::new();
+    insert(&mut tree, a.spawn(Panic::Never));
+    insert(&mut tree, b.spawn(Panic::InDrop));
+    insert(&mut tree, c.spawn(Panic::Never));
+
+    catch_unwind(move || tree.retain(|dummy| dummy.query(false))).unwrap_err();
+
+    assert_eq!(a.queried(), 1);
+    assert_eq!(b.queried(), 1);
+    assert_eq!(c.queried(), 0);
+    assert_eq!(a.dropped(), 1);
+    assert_eq!(b.dropped(), 1);
+    assert_eq!(c.dropped(), 1);
+}
+
+#[test]
+fn clear_drop_panic_leak() {
+    let a = CrashTestDummy::new(0);
+    let b = CrashTestDummy::new(1);
+    let c = CrashTestDummy::new(2);
+    let mut tree = BTree::new();
+    insert(&mut tree, a.spawn(Panic::Never));
+    insert(&mut tree, b.spawn(Panic::InDrop));
+    insert(&mut tree, c.spawn(Panic::Never));
+
+    catch_unwind(AssertUnwindSafe(|| tree.clear())).unwrap_err();
+    assert_eq!(a.dropped(), 1);
+    assert_eq!(b.dropped(), 1);
+    assert_eq!(c.dropped(), 1);
+    assert_eq!(tree.len(), 0);
+
+    drop(tree);
+    assert_eq!(a.dropped(), 1);
+    assert_eq!(b.dropped(), 1);
+    assert_eq!(c.dropped(), 1);
+}
+
+fn clone_panic_leak(size: usize) {
+    for i in 0..size {
+        let dummies: Vec<_> = (0..size).map(CrashTestDummy::new).collect();
+        let mut tree = BTree::new();
+        for dummy in &dummies {
+            let panic =
+                if dummy.id == i { Panic::InClone } else { Panic::Never };
+            insert(&mut tree, dummy.spawn(panic));
+        }
+
+        catch_unwind(|| tree.clone()).unwrap_err();
+        for d in &dummies {
+            assert_eq!(d.cloned(), usize::from(d.id <= i), "id={}/{}", d.id, i);
+            assert_eq!(d.dropped(), usize::from(d.id < i), "id={}/{}", d.id, i);
+        }
+        assert_eq!(tree.len(), size);
+
+        drop(tree);
+        for d in &dummies {
+            assert_eq!(d.cloned(), usize::from(d.id <= i), "id={}/{}", d.id, i);
+            assert_eq!(
+                d.dropped(),
+                if d.id < i { 2 } else { 1 },
+                "id={}/{}",
+                d.id,
+                i
+            );
+        }
+    }
+}
+
+#[test]
+fn clone_panic_leak_height_0() {
+    clone_panic_leak(3)
+}
+
+#[test]
+fn clone_panic_leak_height_1() {
+    clone_panic_leak(MIN_INSERTS_HEIGHT_1)
+}
+
+#[test]
+fn into_iter_drop_leak_height_0() {
+    let dummies: Vec<_> = (0..5).map(CrashTestDummy::new).collect();
+    let mut tree = BTree::new();
+    for dummy in &dummies {
+        let panic = if dummy.id == 3 { Panic::InDrop } else { Panic::Never };
+        insert(&mut tree, dummy.spawn(panic));
+    }
+
+    catch_unwind(move || drop(tree.into_iter())).unwrap_err();
+
+    for dummy in &dummies {
+        assert_eq!(dummy.dropped(), 1);
+    }
+}
+
+#[test]
+fn into_iter_drop_leak_height_1() {
+    let size = MIN_INSERTS_HEIGHT_1;
+    for panic_point in [0, 1, size - 2, size - 1] {
+        let dummies: Vec<_> = (0..size).map(CrashTestDummy::new).collect();
+        let mut tree = BTree::new();
+        for dummy in &dummies {
+            let panic = if dummy.id == panic_point {
+                Panic::InDrop
+            } else {
+                Panic::Never
+            };
+            insert(&mut tree, dummy.spawn(panic));
+        }
+        catch_unwind(move || drop(tree.into_iter())).unwrap_err();
+        for dummy in &dummies {
+            assert_eq!(dummy.dropped(), 1);
+        }
+    }
 }
 
 mod proptest_panic_safety {
