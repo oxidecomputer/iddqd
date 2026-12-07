@@ -567,6 +567,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "iddqd-btree"
+version = "0.1.0"
+
+[[package]]
 name = "iddqd-extended-examples"
 version = "0.1.0"
 dependencies = [
