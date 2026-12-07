@@ -99,7 +99,7 @@ impl<BorrowType: marker::BorrowType, K, V> NodeRef<BorrowType, K, V, marker::Lea
         R: RangeBounds<Q>,
     {
         // Determine if map or set is being searched
-        let is_set = <V as super::set_val::IsSetVal>::is_set_val();
+        let is_set = false;
 
         // Inlining these variables should be avoided. We assume the bounds reported by `range`
         // remain the same, but an adversarial implementation could change between calls (#81138).

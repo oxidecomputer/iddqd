@@ -1,4 +1,3 @@
-use core::assert_matches;
 use std::ops::Bound::{Excluded, Included, Unbounded};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::AtomicUsize;
@@ -112,7 +111,7 @@ impl<K, V> BTreeMap<K, V> {
         K: Ord,
     {
         let iter = mem::take(self).into_iter();
-        if !iter.is_empty() {
+        if iter.len() != 0 {
             self.root.insert(Root::new(*self.alloc)).bulk_push(iter, &mut self.length, *self.alloc);
         }
     }
@@ -1276,7 +1275,7 @@ fn test_borrow() {
 
     {
         let mut map = BTreeMap::new();
-        map.insert(Box::new([0, 1]) as Box<[i32]>, 1);
+        map.insert(real_alloc::boxed::Box::new([0, 1]) as real_alloc::boxed::Box<[i32]>, 1);
         assert_eq!(map[&[0, 1][..]], 1);
     }
 
@@ -2761,14 +2760,14 @@ fn cursor_peek_prev_agrees_with_cursor_mut() {
     assert!(cursor.peek_next().is_none());
 
     let prev = cursor.peek_prev();
-    assert_matches!(prev, Some((&3, _)));
+    assert!(matches!(prev, Some((&3, _))));
 
     // Shadow names so the two parts of this test match.
     let mut cursor = map.lower_bound_mut(Bound::Excluded(&3));
     assert!(cursor.peek_next().is_none());
 
     let prev = cursor.peek_prev();
-    assert_matches!(prev, Some((&3, _)));
+    assert!(matches!(prev, Some((&3, _))));
 }
 
 #[test]
