@@ -591,9 +591,15 @@ impl<T> Default for IterMut<'_, T> {
     }
 }
 
-impl<T: fmt::Debug> fmt::Debug for IterMut<'_, T> {
+// This doesn't print the remaining elements because that doesn't seem very
+// useful, and the similar code in `std` was found to be unsound
+// (https://github.com/rust-lang/rust/issues/167157). The `std` code can be
+// fixed, but it's better to just delete the unsafety.
+impl<T> fmt::Debug for IterMut<'_, T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.inner.fmt(f)
+        f.debug_struct("IterMut")
+            .field("len", &self.len())
+            .finish_non_exhaustive()
     }
 }
 
@@ -648,9 +654,13 @@ impl<T> Default for IntoIter<T> {
     }
 }
 
-impl<T: fmt::Debug> fmt::Debug for IntoIter<T> {
+// Like `IterMut`, this doesn't print the remaining elements. It's risky without
+// a discernible benefit.
+impl<T> fmt::Debug for IntoIter<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.inner.fmt(f)
+        f.debug_struct("IntoIter")
+            .field("len", &self.len())
+            .finish_non_exhaustive()
     }
 }
 
