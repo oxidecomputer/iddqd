@@ -1,25 +1,24 @@
-use core::fmt::{self, Debug};
-use core::marker::PhantomData;
-use core::mem;
-
-use Entry::*;
-
-use super::super::borrow::DormantMutRef;
-use super::super::node::{Handle, NodeRef, marker};
-use super::BTreeMap;
+use super::{
+    super::{
+        borrow::DormantMutRef,
+        node::{Handle, NodeRef, marker},
+    },
+    BTreeMap,
+};
 use crate::alloc::{AllocatorClone, Global};
+use Entry::*;
+use core::{
+    fmt::{self, Debug},
+    marker::PhantomData,
+    mem,
+};
 
 /// A view into a single entry in a map, which may either be vacant or occupied.
 ///
 /// This `enum` is constructed from the [`entry`] method on [`BTreeMap`].
 ///
 /// [`entry`]: BTreeMap::entry
-pub enum Entry<
-    'a,
-    K: 'a,
-    V: 'a,
-    A: AllocatorClone = Global,
-> {
+pub enum Entry<'a, K: 'a, V: 'a, A: AllocatorClone = Global> {
     /// A vacant entry.
     Vacant(VacantEntry<'a, K, V, A>),
 
@@ -38,15 +37,12 @@ impl<K: Debug + Ord, V: Debug, A: AllocatorClone> Debug for Entry<'_, K, V, A> {
 
 /// A view into a vacant entry in a `BTreeMap`.
 /// It is part of the [`Entry`] enum.
-pub struct VacantEntry<
-    'a,
-    K,
-    V,
-    A: AllocatorClone = Global,
-> {
+pub struct VacantEntry<'a, K, V, A: AllocatorClone = Global> {
     pub(super) key: K,
     /// `None` for a (empty) map without root
-    pub(super) handle: Option<Handle<NodeRef<marker::Mut<'a>, K, V, marker::Leaf>, marker::Edge>>,
+    pub(super) handle: Option<
+        Handle<NodeRef<marker::Mut<'a>, K, V, marker::Leaf>, marker::Edge>,
+    >,
     pub(super) dormant_map: DormantMutRef<'a, BTreeMap<K, V, A>>,
 
     /// The BTreeMap will outlive this IntoIter so we don't care about drop order for `alloc`.
@@ -64,13 +60,11 @@ impl<K: Debug + Ord, V, A: AllocatorClone> Debug for VacantEntry<'_, K, V, A> {
 
 /// A view into an occupied entry in a `BTreeMap`.
 /// It is part of the [`Entry`] enum.
-pub struct OccupiedEntry<
-    'a,
-    K,
-    V,
-    A: AllocatorClone = Global,
-> {
-    pub(super) handle: Handle<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>, marker::KV>,
+pub struct OccupiedEntry<'a, K, V, A: AllocatorClone = Global> {
+    pub(super) handle: Handle<
+        NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>,
+        marker::KV,
+    >,
     pub(super) dormant_map: DormantMutRef<'a, BTreeMap<K, V, A>>,
 
     /// The BTreeMap will outlive this IntoIter so we don't care about drop order for `alloc`.
@@ -80,9 +74,14 @@ pub struct OccupiedEntry<
     pub(super) _marker: PhantomData<&'a mut (K, V)>,
 }
 
-impl<K: Debug + Ord, V: Debug, A: AllocatorClone> Debug for OccupiedEntry<'_, K, V, A> {
+impl<K: Debug + Ord, V: Debug, A: AllocatorClone> Debug
+    for OccupiedEntry<'_, K, V, A>
+{
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("OccupiedEntry").field("key", self.key()).field("value", self.get()).finish()
+        f.debug_struct("OccupiedEntry")
+            .field("key", self.key())
+            .field("value", self.get())
+            .finish()
     }
 }
 
@@ -90,12 +89,7 @@ impl<K: Debug + Ord, V: Debug, A: AllocatorClone> Debug for OccupiedEntry<'_, K,
 ///
 /// Contains the occupied entry, key, and the value that was not inserted.
 #[non_exhaustive]
-pub struct OccupiedError<
-    'a,
-    K: 'a,
-    V: 'a,
-    A: AllocatorClone = Global,
-> {
+pub struct OccupiedError<'a, K: 'a, V: 'a, A: AllocatorClone = Global> {
     /// The entry in the map that was already occupied.
     pub entry: OccupiedEntry<'a, K, V, A>,
     /// The key which was not inserted, because the entry was already occupied.
@@ -104,7 +98,9 @@ pub struct OccupiedError<
     pub value: V,
 }
 
-impl<K: Debug + Ord, V: Debug, A: AllocatorClone> Debug for OccupiedError<'_, K, V, A> {
+impl<K: Debug + Ord, V: Debug, A: AllocatorClone> Debug
+    for OccupiedError<'_, K, V, A>
+{
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("OccupiedError")
             .field("key", self.entry.key())
@@ -152,7 +148,10 @@ impl<'a, K: Ord, V, A: AllocatorClone> Entry<'a, K, V, A> {
     /// assert_eq!(map["poneyland"], "hoho".to_string());
     /// ```
     pub fn or_insert_with<F: FnOnce() -> V>(self, default: F) -> &'a mut V {
-        self.or_try_insert_with(|| Result::<_, core::convert::Infallible>::Ok(default())).unwrap()
+        self.or_try_insert_with(|| {
+            Result::<_, core::convert::Infallible>::Ok(default())
+        })
+        .unwrap()
     }
 
     /// Ensures a value is in the entry by inserting the result of a fallible default function
@@ -209,8 +208,14 @@ impl<'a, K: Ord, V, A: AllocatorClone> Entry<'a, K, V, A> {
     /// assert_eq!(map["poneyland"], 9);
     /// ```
     #[inline]
-    pub fn or_insert_with_key<F: FnOnce(&K) -> V>(self, default: F) -> &'a mut V {
-        self.or_try_insert_with_key(|k| Result::<_, core::convert::Infallible>::Ok(default(k))).unwrap_or_else(|e| match e {})
+    pub fn or_insert_with_key<F: FnOnce(&K) -> V>(
+        self,
+        default: F,
+    ) -> &'a mut V {
+        self.or_try_insert_with_key(|k| {
+            Result::<_, core::convert::Infallible>::Ok(default(k))
+        })
+        .unwrap_or_else(|e| match e {})
     }
 
     /// Ensures a value is in the entry by inserting, if empty, the result of the default function.
@@ -277,14 +282,10 @@ impl<'a, K: Ord, V, A: AllocatorClone> Entry<'a, K, V, A> {
     ///
     /// let mut map: BTreeMap<&str, usize> = BTreeMap::new();
     ///
-    /// map.entry("poneyland")
-    ///    .and_modify(|e| { *e += 1 })
-    ///    .or_insert(42);
+    /// map.entry("poneyland").and_modify(|e| *e += 1).or_insert(42);
     /// assert_eq!(map["poneyland"], 42);
     ///
-    /// map.entry("poneyland")
-    ///    .and_modify(|e| { *e += 1 })
-    ///    .or_insert(42);
+    /// map.entry("poneyland").and_modify(|e| *e += 1).or_insert(42);
     /// assert_eq!(map["poneyland"], 43);
     /// ```
     pub fn and_modify<F>(self, f: F) -> Self
@@ -367,8 +368,7 @@ impl<'a, K: Ord, V, A: AllocatorClone> VacantEntry<'a, K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// use iddqd_btree::BTreeMap;
-    /// use iddqd_btree::btree_map::Entry;
+    /// use iddqd_btree::{BTreeMap, btree_map::Entry};
     ///
     /// let mut map: BTreeMap<&str, usize> = BTreeMap::new();
     ///
@@ -386,8 +386,7 @@ impl<'a, K: Ord, V, A: AllocatorClone> VacantEntry<'a, K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// use iddqd_btree::BTreeMap;
-    /// use iddqd_btree::btree_map::Entry;
+    /// use iddqd_btree::{BTreeMap, btree_map::Entry};
     ///
     /// let mut map: BTreeMap<&str, u32> = BTreeMap::new();
     ///
@@ -406,8 +405,7 @@ impl<'a, K: Ord, V, A: AllocatorClone> VacantEntry<'a, K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// use iddqd_btree::BTreeMap;
-    /// use iddqd_btree::btree_map::Entry;
+    /// use iddqd_btree::{BTreeMap, btree_map::Entry};
     ///
     /// let mut map: BTreeMap<&str, u32> = BTreeMap::new();
     ///
@@ -422,7 +420,9 @@ impl<'a, K: Ord, V, A: AllocatorClone> VacantEntry<'a, K, V, A> {
             None => {
                 // SAFETY: There is no tree yet so no reference to it exists.
                 let map = unsafe { self.dormant_map.reborrow() };
-                let root = map.root.insert(NodeRef::new_leaf(self.alloc.clone()).forget_type());
+                let root = map.root.insert(
+                    NodeRef::new_leaf(self.alloc.clone()).forget_type(),
+                );
                 // SAFETY: We *just* created the root as a leaf, and we're
                 // stacking the new handle on the original borrow lifetime.
                 unsafe {
@@ -430,14 +430,20 @@ impl<'a, K: Ord, V, A: AllocatorClone> VacantEntry<'a, K, V, A> {
                     leaf.push_with_handle(self.key, value)
                 }
             }
-            Some(handle) => handle.insert_recursing(self.key, value, self.alloc.clone(), |ins| {
-                drop(ins.left);
-                // SAFETY: Pushing a new root node doesn't invalidate
-                // handles to existing nodes.
-                let map = unsafe { self.dormant_map.reborrow() };
-                let root = map.root.as_mut().unwrap(); // same as ins.left
-                root.push_internal_level(self.alloc.clone()).push(ins.kv.0, ins.kv.1, ins.right)
-            }),
+            Some(handle) => handle.insert_recursing(
+                self.key,
+                value,
+                self.alloc.clone(),
+                |ins| {
+                    drop(ins.left);
+                    // SAFETY: Pushing a new root node doesn't invalidate
+                    // handles to existing nodes.
+                    let map = unsafe { self.dormant_map.reborrow() };
+                    let root = map.root.as_mut().unwrap(); // same as ins.left
+                    root.push_internal_level(self.alloc.clone())
+                        .push(ins.kv.0, ins.kv.1, ins.right)
+                },
+            ),
         };
 
         // SAFETY: modifying the length doesn't invalidate handles to existing nodes.
@@ -479,8 +485,7 @@ impl<'a, K: Ord, V, A: AllocatorClone> OccupiedEntry<'a, K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// use iddqd_btree::BTreeMap;
-    /// use iddqd_btree::btree_map::Entry;
+    /// use iddqd_btree::{BTreeMap, btree_map::Entry};
     ///
     /// let mut map: BTreeMap<&str, usize> = BTreeMap::new();
     /// map.entry("poneyland").or_insert(12);
@@ -502,8 +507,7 @@ impl<'a, K: Ord, V, A: AllocatorClone> OccupiedEntry<'a, K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// use iddqd_btree::BTreeMap;
-    /// use iddqd_btree::btree_map::Entry;
+    /// use iddqd_btree::{BTreeMap, btree_map::Entry};
     ///
     /// let mut map: BTreeMap<&str, usize> = BTreeMap::new();
     /// map.entry("poneyland").or_insert(12);
@@ -527,8 +531,7 @@ impl<'a, K: Ord, V, A: AllocatorClone> OccupiedEntry<'a, K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// use iddqd_btree::BTreeMap;
-    /// use iddqd_btree::btree_map::Entry;
+    /// use iddqd_btree::{BTreeMap, btree_map::Entry};
     ///
     /// let mut map: BTreeMap<&str, usize> = BTreeMap::new();
     /// map.entry("poneyland").or_insert(12);
@@ -556,8 +559,7 @@ impl<'a, K: Ord, V, A: AllocatorClone> OccupiedEntry<'a, K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// use iddqd_btree::BTreeMap;
-    /// use iddqd_btree::btree_map::Entry;
+    /// use iddqd_btree::{BTreeMap, btree_map::Entry};
     ///
     /// let mut map: BTreeMap<&str, usize> = BTreeMap::new();
     /// map.entry("poneyland").or_insert(12);
@@ -579,8 +581,7 @@ impl<'a, K: Ord, V, A: AllocatorClone> OccupiedEntry<'a, K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// use iddqd_btree::BTreeMap;
-    /// use iddqd_btree::btree_map::Entry;
+    /// use iddqd_btree::{BTreeMap, btree_map::Entry};
     ///
     /// let mut map: BTreeMap<&str, usize> = BTreeMap::new();
     /// map.entry("poneyland").or_insert(12);
@@ -599,8 +600,7 @@ impl<'a, K: Ord, V, A: AllocatorClone> OccupiedEntry<'a, K, V, A> {
     /// # Examples
     ///
     /// ```
-    /// use iddqd_btree::BTreeMap;
-    /// use iddqd_btree::btree_map::Entry;
+    /// use iddqd_btree::{BTreeMap, btree_map::Entry};
     ///
     /// let mut map: BTreeMap<&str, usize> = BTreeMap::new();
     /// map.entry("poneyland").or_insert(12);
@@ -618,8 +618,10 @@ impl<'a, K: Ord, V, A: AllocatorClone> OccupiedEntry<'a, K, V, A> {
     // Body of `remove_entry`, probably separate because the name reflects the returned pair.
     pub(super) fn remove_kv(self) -> (K, V) {
         let mut emptied_internal_root = false;
-        let (old_kv, _) =
-            self.handle.remove_kv_tracking(|| emptied_internal_root = true, self.alloc.clone());
+        let (old_kv, _) = self.handle.remove_kv_tracking(
+            || emptied_internal_root = true,
+            self.alloc.clone(),
+        );
         // SAFETY: we consumed the intermediate root borrow, `self.handle`.
         let map = unsafe { self.dormant_map.awaken() };
         map.length -= 1;

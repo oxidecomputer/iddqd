@@ -2,8 +2,8 @@
 //! search with external comparators.
 
 #![no_std]
-// The vendored code is from std -- we keep std's formatting and lint state
-// until later commits fix some of these things.
+// The vendored code is from std -- we keep std's lint state until later
+// commits fix some of these things.
 #![allow(
     clippy::all,
     clippy::undocumented_unsafe_blocks,
@@ -26,13 +26,11 @@ extern crate std;
 // Some vendored functions were only used by BTreeSet, which isn't vendored.
 // We're going to clean this up.
 #[allow(dead_code)]
-#[rustfmt::skip]
 mod btree;
 // struct_with_counted_drop is only used by BTreeSet's tests, which aren't
 // vendored. Again, we're going to clean this up.
 #[cfg(test)]
 #[allow(unused)]
-#[rustfmt::skip]
 mod testing;
 
 pub mod btree_map {

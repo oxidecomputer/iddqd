@@ -1,10 +1,9 @@
+use super::{
+    node::{ForceResult::*, Root},
+    search::SearchResult::*,
+};
 use crate::alloc::AllocatorClone;
-use core::borrow::Borrow;
-use core::mem;
-
-use super::node::ForceResult::*;
-use super::node::Root;
-use super::search::SearchResult::*;
+use core::{borrow::Borrow, mem};
 
 impl<K, V> Root<K, V> {
     /// Calculates the length of both trees that result from splitting up
@@ -41,7 +40,8 @@ impl<K, V> Root<K, V> {
         K: Borrow<Q>,
     {
         let left_root = self;
-        let mut right_root = Root::new_pillar(left_root.height(), alloc.clone());
+        let mut right_root =
+            Root::new_pillar(left_root.height(), alloc.clone());
         let mut left_node = left_root.borrow_mut();
         let mut right_node = right_root.borrow_mut();
 
