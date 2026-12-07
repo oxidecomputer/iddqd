@@ -2,7 +2,7 @@ use super::{
     borrow::DormantMutRef,
     navigate::LazyLeafRange,
     node::{self, ForceResult::*, Handle, NodeRef, Root, marker},
-    search::{SearchBound, SearchResult::*},
+    search::SearchResult::*,
 };
 use crate::alloc::{AllocatorClone, Global};
 use core::{
@@ -11,7 +11,6 @@ use core::{
     iter::FusedIterator,
     marker::PhantomData,
     mem::{self, ManuallyDrop},
-    ops::{Bound, RangeBounds},
     ptr,
 };
 
@@ -381,10 +380,9 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     #[inline]
     pub(crate) fn retain<F>(&mut self, mut f: F)
     where
-        K: Ord,
         F: FnMut(&K, &mut V) -> bool,
     {
-        self.extract_if(.., |k, v| !f(k, v)).for_each(drop);
+        self.extract_if(|k, v| !f(k, v)).for_each(drop);
     }
 
     /// Gets the entry that a comparator function finds in the map, for in-place
@@ -422,9 +420,9 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
         }
     }
 
-    /// Creates an iterator that visits elements (key-value pairs) in the specified range in
-    /// ascending key order and uses a closure to determine if an element
-    /// should be removed.
+    /// Creates an iterator that visits elements (key-value pairs) in ascending
+    /// key order and uses a closure to determine if an element should be
+    /// removed.
     ///
     /// If the closure returns `true`, the element is removed from the map and
     /// yielded. If the closure returns `false`, or panics, the element remains
@@ -435,43 +433,24 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
     ///
     /// If the returned `ExtractIf` is not exhausted, e.g. because it is dropped without iterating
     /// or the iteration short-circuits, then the remaining elements will be retained.
-    /// Use `extract_if().for_each(drop)` if you do not need the returned iterator,
-    /// or [`retain`] with a negated predicate if you also do not need to restrict the range.
-    ///
-    /// [`retain`]: BTreeMap::retain
-    pub(crate) fn extract_if<F, R>(
-        &mut self,
-        range: R,
-        pred: F,
-    ) -> ExtractIf<'_, K, V, R, F, A>
+    /// Use `extract_if().for_each(drop)` if you do not need the returned iterator.
+    pub(crate) fn extract_if<F>(&mut self, pred: F) -> ExtractIf<'_, K, V, F, A>
     where
-        K: Ord,
-        R: RangeBounds<K>,
         F: FnMut(&K, &mut V) -> bool,
     {
-        let (inner, alloc) = self.extract_if_inner(range);
+        let (inner, alloc) = self.extract_if_inner();
         ExtractIf { pred, inner, alloc }
     }
 
-    pub(super) fn extract_if_inner<R>(
-        &mut self,
-        range: R,
-    ) -> (ExtractIfInner<'_, K, V, R>, A)
-    where
-        K: Ord,
-        R: RangeBounds<K>,
-    {
+    pub(super) fn extract_if_inner(&mut self) -> (ExtractIfInner<'_, K, V>, A) {
         if let Some(root) = self.root.as_mut() {
             let (root, dormant_root) = DormantMutRef::new(root);
-            let first = root
-                .borrow_mut()
-                .lower_bound(SearchBound::from_range(range.start_bound()));
+            let first = root.borrow_mut().first_leaf_edge();
             (
                 ExtractIfInner {
                     length: &mut self.length,
                     dormant_root: Some(dormant_root),
                     cur_leaf_edge: Some(first),
-                    range,
                 },
                 (*self.alloc).clone(),
             )
@@ -481,7 +460,6 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
                     length: &mut self.length,
                     dormant_root: None,
                     cur_leaf_edge: None,
-                    range,
                 },
                 (*self.alloc).clone(),
             )
@@ -778,16 +756,14 @@ impl<K, V> Default for Values<'_, K, V> {
 /// [`extract_if`]: BTreeMap::extract_if
 #[must_use = "iterators are lazy and do nothing unless consumed; \
     use `retain` or `extract_if().for_each(drop)` to remove and discard elements"]
-pub(crate) struct ExtractIf<'a, K, V, R, F, A: AllocatorClone = Global> {
+pub(crate) struct ExtractIf<'a, K, V, F, A: AllocatorClone = Global> {
     pred: F,
-    inner: ExtractIfInner<'a, K, V, R>,
+    inner: ExtractIfInner<'a, K, V>,
     /// The BTreeMap will outlive this IntoIter so we don't care about drop order for `alloc`.
     alloc: A,
 }
 
-/// Most of the implementation of ExtractIf are generic over the type
-/// of the predicate, thus also serving for BTreeSet::ExtractIf.
-pub(super) struct ExtractIfInner<'a, K, V, R> {
+pub(super) struct ExtractIfInner<'a, K, V> {
     /// Reference to the length field in the borrowed map, updated live.
     length: &'a mut usize,
     /// Buried reference to the root field in the borrowed map.
@@ -799,28 +775,10 @@ pub(super) struct ExtractIfInner<'a, K, V, R> {
     cur_leaf_edge: Option<
         Handle<NodeRef<marker::Mut<'a>, K, V, marker::Leaf>, marker::Edge>,
     >,
-    /// Range over which iteration was requested.  We don't need the left side, but we
-    /// can't extract the right side without requiring K: Clone.
-    range: R,
 }
 
-impl<K, V, R, F, A> fmt::Debug for ExtractIf<'_, K, V, R, F, A>
+impl<K, V, F, A: AllocatorClone> Iterator for ExtractIf<'_, K, V, F, A>
 where
-    K: fmt::Debug,
-    V: fmt::Debug,
-    A: AllocatorClone,
-{
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ExtractIf")
-            .field("peek", &self.inner.peek())
-            .finish_non_exhaustive()
-    }
-}
-
-impl<K, V, R, F, A: AllocatorClone> Iterator for ExtractIf<'_, K, V, R, F, A>
-where
-    K: PartialOrd,
-    R: RangeBounds<K>,
     F: FnMut(&K, &mut V) -> bool,
 {
     type Item = (K, V);
@@ -828,19 +786,9 @@ where
     fn next(&mut self) -> Option<(K, V)> {
         self.inner.next(&mut self.pred, self.alloc.clone())
     }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        self.inner.size_hint()
-    }
 }
 
-impl<'a, K, V, R> ExtractIfInner<'a, K, V, R> {
-    /// Allow Debug implementations to predict the next element.
-    pub(super) fn peek(&self) -> Option<(&K, &V)> {
-        let edge = self.cur_leaf_edge.as_ref()?;
-        edge.reborrow().next_kv().ok().map(Handle::into_kv)
-    }
-
+impl<'a, K, V> ExtractIfInner<'a, K, V> {
     /// Implementation of a typical `ExtractIf::next` method, given the predicate.
     pub(super) fn next<F, A: AllocatorClone>(
         &mut self,
@@ -848,22 +796,10 @@ impl<'a, K, V, R> ExtractIfInner<'a, K, V, R> {
         alloc: A,
     ) -> Option<(K, V)>
     where
-        K: PartialOrd,
-        R: RangeBounds<K>,
         F: FnMut(&K, &mut V) -> bool,
     {
         while let Ok(mut kv) = self.cur_leaf_edge.take()?.next_kv() {
             let (k, v) = kv.kv_mut();
-
-            // On creation, we navigated directly to the left bound, so we need only check the
-            // right bound here to decide whether to stop.
-            match self.range.end_bound() {
-                Bound::Included(end) if (*k).le(end) => (),
-                Bound::Excluded(end) if (*k).lt(end) => (),
-                Bound::Unbounded => (),
-                _ => return None,
-            }
-
             if pred(k, v) {
                 *self.length -= 1;
                 let (kv, pos) = kv.remove_kv_tracking(
@@ -885,23 +821,6 @@ impl<'a, K, V, R> ExtractIfInner<'a, K, V, R> {
         }
         None
     }
-
-    /// Implementation of a typical `ExtractIf::size_hint` method.
-    pub(super) fn size_hint(&self) -> (usize, Option<usize>) {
-        // In most of the btree iterators, `self.length` is the number of elements
-        // yet to be visited. Here, it includes elements that were visited and that
-        // the predicate decided not to drain. Making this upper bound more tight
-        // during iteration would require an extra field.
-        (0, Some(*self.length))
-    }
-}
-
-impl<K, V, R, F> FusedIterator for ExtractIf<'_, K, V, R, F>
-where
-    K: PartialOrd,
-    R: RangeBounds<K>,
-    F: FnMut(&K, &mut V) -> bool,
-{
 }
 
 impl<'a, K, V> Iterator for ValuesMut<'a, K, V> {
