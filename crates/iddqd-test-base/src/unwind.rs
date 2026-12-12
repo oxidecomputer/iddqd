@@ -1,6 +1,6 @@
 use std::panic::AssertUnwindSafe;
 
-pub fn catch_panic<T>(f: impl FnOnce() -> T) -> Option<T> {
+pub fn catch_panic<T, F: FnOnce() -> T>(f: F) -> Option<T> {
     let result = std::panic::catch_unwind(AssertUnwindSafe(f));
     match result {
         Ok(value) => Some(value),

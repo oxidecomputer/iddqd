@@ -992,39 +992,36 @@ mod serde_tests {
 }
 
 #[cfg(all(feature = "default-hasher", feature = "allocator-api2"))]
-#[derive(Clone, Debug)]
-struct PanickyHashItem {
-    key: u32,
-}
-
-#[cfg(all(feature = "default-hasher", feature = "allocator-api2"))]
-impl IdHashItem for PanickyHashItem {
-    type Key<'a> = iddqd_test_base::panic_safety::PanickyKey;
-
-    fn key(&self) -> Self::Key<'_> {
-        iddqd_test_base::panic_safety::observe_panicky_call("key");
-        iddqd_test_base::panic_safety::PanickyKey(self.key)
-    }
-
-    id_upcast!();
-}
-
-#[cfg(all(feature = "default-hasher", feature = "allocator-api2"))]
-impl Drop for PanickyHashItem {
-    fn drop(&mut self) {
-        iddqd_test_base::panic_safety::observe_panicky_call("item-drop");
-    }
-}
-
-#[cfg(all(feature = "default-hasher", feature = "allocator-api2"))]
 mod proptest_panic_safety {
     use super::*;
     use crate::hegel_support::{MAX_ARMED, MAX_PANIC_KEY};
     use allocator_api2::alloc::Global;
     use iddqd_test_base::panic_safety::{
         PanicSafety, PanickyAlloc, PanickyKey, PanickySearchKey, Pending,
-        draw_armed, drop_unarmed, sorted_keys,
+        draw_armed, drop_unarmed, observe_panicky_call, sorted_keys,
     };
+
+    #[derive(Clone, Debug)]
+    struct PanickyHashItem {
+        key: u32,
+    }
+
+    impl IdHashItem for PanickyHashItem {
+        type Key<'a> = PanickyKey;
+
+        fn key(&self) -> Self::Key<'_> {
+            observe_panicky_call("key");
+            PanickyKey(self.key)
+        }
+
+        id_upcast!();
+    }
+
+    impl Drop for PanickyHashItem {
+        fn drop(&mut self) {
+            observe_panicky_call("item-drop");
+        }
+    }
 
     type PanickyMap = IdHashMap<
         PanickyHashItem,
@@ -1039,12 +1036,12 @@ mod proptest_panic_safety {
     }
 
     impl PanicMachine {
-        fn armed_op(
+        fn armed_op<F: FnOnce(&mut PanickyMap)>(
             &mut self,
             tc: &TestCase,
             label: &'static str,
             panic_safety: PanicSafety,
-            op: impl FnOnce(&mut PanickyMap),
+            op: F,
         ) {
             // hegel runs the `#[invariant(always_run)]` (which consumes
             // `pending`) after every successful rule, so `pending` must be

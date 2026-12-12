@@ -5,7 +5,7 @@
 //! * [`PanickyKey`] is a key whose `Hash`/`Eq`/`Ord`/`Drop` impls share a
 //!   thread-local panic countdown. The map-specific test items also tick the
 //!   same countdown from `Drop` and from their `key()` accessors.
-//! * [`PanickyAlloc`] wraps an allocator and taps into the same countdown
+//! * `PanickyAlloc` wraps an allocator and taps into the same countdown
 //!   from every allocator method, so allocator-panic windows (growth on
 //!   insert, `Vec::shrink_to_fit` and `HashTable::shrink_to_fit`, and every
 //!   free) are exercised by the same harness.
@@ -43,44 +43,36 @@ thread_local! {
 #[derive(Clone, Debug, Eq)]
 pub struct PanickyKey(pub u32);
 
-pub fn observe_panicky_call(label: &'static str) {
-    PANIC_COUNTDOWN.with(|c| {
-        // When disarmed, don't tick `OP_COUNT`. This matters for two
-        // distinct cases:
-        //
-        // * Calls outside `run_armed` (validation, assertions): they
-        //   shouldn't count toward the next armed step.
-        // * Calls during panic unwinding *after* the countdown has fired:
-        //   user drops along the unwind path would otherwise tick
-        //   `OP_COUNT` past `n + 1` and break
-        //   `assert_panic_fired_as_expected`.
-        let Some(n) = c.get() else { return };
-        OP_COUNT.with(|c| c.set(c.get() + 1));
-        if n == 0 {
-            // Disarm before panicking so additional `observe_panicky_call`s
-            // during unwinding don't double-panic.
-            c.set(None);
-            panic!("Panicky::{label} panic triggered");
-        }
-        c.set(Some(n - 1));
-    });
-}
-
-/// Drops a value after the map operation has returned ownership to the caller.
-///
-/// This keeps caller-side cleanup of returned/rejected items out of the armed
-/// panic window while preserving the operation count already recorded. The
-/// disarm persists for the rest of the current [`Pending::run_armed`]
-/// invocation; any subsequent map op in the same arm runs un-armed unless
-/// re-armed.
-pub fn drop_unarmed<T>(value: T) {
-    disarm_panic();
-    drop(value);
-}
-
 impl Drop for PanickyKey {
     fn drop(&mut self) {
         observe_panicky_call("drop");
+    }
+}
+
+impl PartialEq for PanickyKey {
+    fn eq(&self, other: &Self) -> bool {
+        observe_panicky_call("eq");
+        self.0 == other.0
+    }
+}
+
+impl PartialOrd for PanickyKey {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for PanickyKey {
+    fn cmp(&self, other: &Self) -> Ordering {
+        observe_panicky_call("cmp");
+        self.0.cmp(&other.0)
+    }
+}
+
+impl Hash for PanickyKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        observe_panicky_call("hash");
+        self.0.hash(state);
     }
 }
 
@@ -115,35 +107,112 @@ impl Comparable<PanickyKey> for PanickySearchKey {
     }
 }
 
-impl PartialEq for PanickyKey {
-    fn eq(&self, other: &Self) -> bool {
-        observe_panicky_call("eq");
-        self.0 == other.0
+/// Allocator wrapper whose methods tap into the same panic countdown as
+/// [`PanickyKey`].
+///
+/// Where the panic fires relative to the inner call differs by method, and
+/// the difference is the point:
+///
+/// * `allocate`, `allocate_zeroed`, `grow`, `grow_zeroed`, and `shrink`
+///   panic *before* forwarding. This models an allocator that could not do
+///   the work and panicked instead of returning `Err`. The block the caller
+///   passed in stays valid, which is what the allocator-api2 contract
+///   requires of a `grow` or `shrink` that did not return `Ok`.
+/// * `deallocate` panics *after* forwarding. The block is gone, and the
+///   contract allows that: a block passed to `deallocate` is no longer
+///   allocated, whatever happens next. This is the case that catches a
+///   caller which still remembers the pointer, such as a `Vec` resize that
+///   frees the old block partway through a default `grow`.
+#[cfg(feature = "allocator-api2")]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PanickyAlloc<A>(pub A);
+
+// SAFETY:
+//
+// * On the non-panic path, every method forwards to the wrapped allocator
+//   with the same arguments.
+// * `allocate`, `allocate_zeroed`, `grow`, `grow_zeroed`, and `shrink` panic
+//   before the inner call, so no new pointer is observable and the caller's
+//   block is untouched.
+// * `deallocate` panics after the inner call. The block has been passed to
+//   `deallocate`, so by the contract it is no longer allocated, and the
+//   panic does not change that.
+#[cfg(feature = "allocator-api2")]
+unsafe impl<A: Allocator> Allocator for PanickyAlloc<A> {
+    fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+        observe_panicky_call("alloc");
+        self.0.allocate(layout)
+    }
+
+    fn allocate_zeroed(
+        &self,
+        layout: Layout,
+    ) -> Result<NonNull<[u8]>, AllocError> {
+        observe_panicky_call("alloc");
+        self.0.allocate_zeroed(layout)
+    }
+
+    unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
+        // SAFETY: inherits from the wrapped allocator's contract.
+        unsafe { self.0.deallocate(ptr, layout) }
+        observe_panicky_call("dealloc");
+    }
+
+    unsafe fn grow(
+        &self,
+        ptr: NonNull<u8>,
+        old_layout: Layout,
+        new_layout: Layout,
+    ) -> Result<NonNull<[u8]>, AllocError> {
+        observe_panicky_call("grow");
+        // SAFETY: inherits from the wrapped allocator's contract.
+        unsafe { self.0.grow(ptr, old_layout, new_layout) }
+    }
+
+    unsafe fn grow_zeroed(
+        &self,
+        ptr: NonNull<u8>,
+        old_layout: Layout,
+        new_layout: Layout,
+    ) -> Result<NonNull<[u8]>, AllocError> {
+        observe_panicky_call("grow");
+        // SAFETY: inherits from the wrapped allocator's contract.
+        unsafe { self.0.grow_zeroed(ptr, old_layout, new_layout) }
+    }
+
+    unsafe fn shrink(
+        &self,
+        ptr: NonNull<u8>,
+        old_layout: Layout,
+        new_layout: Layout,
+    ) -> Result<NonNull<[u8]>, AllocError> {
+        observe_panicky_call("shrink");
+        // SAFETY: inherits from the wrapped allocator's contract.
+        unsafe { self.0.shrink(ptr, old_layout, new_layout) }
     }
 }
 
-impl PartialOrd for PanickyKey {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for PanickyKey {
-    fn cmp(&self, other: &Self) -> Ordering {
-        observe_panicky_call("cmp");
-        self.0.cmp(&other.0)
-    }
-}
-
-impl Hash for PanickyKey {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        observe_panicky_call("hash");
-        self.0.hash(state);
-    }
-}
-
-fn take_op_count() -> u32 {
-    OP_COUNT.with(|c| c.replace(0))
+pub fn observe_panicky_call(label: &'static str) {
+    PANIC_COUNTDOWN.with(|c| {
+        // When disarmed, don't tick `OP_COUNT`. This matters for two
+        // distinct cases:
+        //
+        // * Calls outside `run_armed` (validation, assertions): they
+        //   shouldn't count toward the next armed step.
+        // * Calls during panic unwinding *after* the countdown has fired:
+        //   user drops along the unwind path would otherwise tick
+        //   `OP_COUNT` past `n + 1` and break
+        //   `assert_panic_fired_as_expected`.
+        let Some(n) = c.get() else { return };
+        OP_COUNT.with(|c| c.set(c.get() + 1));
+        if n == 0 {
+            // Disarm before panicking so additional `observe_panicky_call`s
+            // during unwinding don't double-panic.
+            c.set(None);
+            panic!("Panicky::{label} panic triggered");
+        }
+        c.set(Some(n - 1));
+    });
 }
 
 pub fn arm_panic_after(n: u32) {
@@ -154,19 +223,16 @@ pub fn disarm_panic() {
     PANIC_COUNTDOWN.with(|c| c.set(None));
 }
 
-/// Run `f` with the panic countdown set, then unconditionally disarm
-/// so a leftover countdown can't trip later code. Returns
-/// `(panicked, ops)` where `ops` is the count of observed user calls made
-/// during `f`.
-fn run_armed(armed: Option<u32>, f: impl FnOnce()) -> (bool, u32) {
-    let _ = take_op_count();
-    if let Some(n) = armed {
-        arm_panic_after(n);
-    }
-    let result = catch_panic(f);
+/// Drops a value after the map operation has returned ownership to the caller.
+///
+/// This keeps caller-side cleanup of returned/rejected items out of the armed
+/// panic window while preserving the operation count already recorded. The
+/// disarm persists for the rest of the current [`Pending::run_armed`]
+/// invocation; any subsequent map op in the same arm runs un-armed unless
+/// re-armed.
+pub fn drop_unarmed<T>(value: T) {
     disarm_panic();
-    let ops = take_op_count();
-    (result.is_none(), ops)
+    drop(value);
 }
 
 /// Draws the countdown to arm an operation with, or `None` to leave it
@@ -197,51 +263,6 @@ pub fn draw_armed(tc: &TestCase, max_ops: u32) -> Option<u32> {
         10.. => Some(
             tc.draw(gs::integers::<u32>().min_value(128).max_value(max_ops)),
         ),
-    }
-}
-
-/// Asserts that the panic-countdown infrastructure fired (or didn't)
-/// exactly as the arming would predict.
-///
-/// "User call" means anything that decrements the shared countdown:
-///
-/// * Key accesses.
-/// * `Hash`/`Eq`/`Ord`/`Drop` on `PanickyKey`.
-/// * `Hash`/`Equivalent`/`Comparable` impls on `PanickySearchKey`.
-/// * `Drop` on a map item.
-/// * Every method on `PanickyAlloc`.
-///
-/// With `armed = Some(n)`, the panic should fire on the `(n+1)`-th user call,
-/// so `panicked` implies `ops == n + 1`, and `!panicked` implies the action
-/// made at most `n` user calls. With `armed = None`, no panic should escape.
-fn assert_panic_fired_as_expected(
-    op_label: &dyn fmt::Display,
-    armed: Option<u32>,
-    panicked: bool,
-    ops: u32,
-) {
-    match (armed, panicked) {
-        (Some(n), true) => {
-            // `saturating_add` so that observe mode (armed = u32::MAX) still
-            // produces a useful assertion message if a real panic surfaces,
-            // instead of an opaque debug-build overflow panic.
-            let expected = n.saturating_add(1);
-            assert_eq!(
-                ops, expected,
-                "op {op_label} (armed: {n}) panicked on user call {ops}, \
-                 expected call {expected}",
-            );
-        }
-        (Some(n), false) => assert!(
-            ops <= n,
-            "op {op_label} (armed: {n}) made {ops} user call(s) but \
-             did not panic — the panic countdown failed to fire",
-        ),
-        (None, true) => panic!(
-            "op {op_label} panicked unexpectedly with no armed \
-             countdown (ops: {ops})",
-        ),
-        (None, false) => {}
     }
 }
 
@@ -329,21 +350,68 @@ impl<K: PartialEq + fmt::Debug> Pending<K> {
     }
 }
 
-/// Returns the path to write observation records to, or `None` when
-/// observe mode is off.
+/// Run `f` with the panic countdown set, then unconditionally disarm
+/// so a leftover countdown can't trip later code. Returns
+/// `(panicked, ops)` where `ops` is the count of observed user calls made
+/// during `f`.
+fn run_armed<F: FnOnce()>(armed: Option<u32>, f: F) -> (bool, u32) {
+    let _ = take_op_count();
+    if let Some(n) = armed {
+        arm_panic_after(n);
+    }
+    let result = catch_panic(f);
+    disarm_panic();
+    let ops = take_op_count();
+    (result.is_none(), ops)
+}
+
+fn take_op_count() -> u32 {
+    OP_COUNT.with(|c| c.replace(0))
+}
+
+/// Asserts that the panic-countdown infrastructure fired (or didn't)
+/// exactly as the arming would predict.
 ///
-/// Observe mode is enabled by setting `IDDQD_PANIC_OBSERVE` to the output file
-/// path.
-pub fn observe_output_path() -> Option<&'static Utf8Path> {
-    static PATH: OnceLock<Option<Utf8PathBuf>> = OnceLock::new();
-    PATH.get_or_init(|| match std::env::var("IDDQD_PANIC_OBSERVE") {
-        Ok(s) => Some(Utf8PathBuf::from(s)),
-        Err(std::env::VarError::NotPresent) => None,
-        Err(std::env::VarError::NotUnicode(_)) => {
-            panic!("IDDQD_PANIC_OBSERVE must be valid UTF-8")
+/// "User call" means anything that decrements the shared countdown:
+///
+/// * Key accesses.
+/// * `Hash`/`Eq`/`Ord`/`Drop` on `PanickyKey`.
+/// * `Hash`/`Equivalent`/`Comparable` impls on `PanickySearchKey`.
+/// * `Drop` on a map item.
+/// * Every method on `PanickyAlloc`.
+///
+/// With `armed = Some(n)`, the panic should fire on the `(n+1)`-th user call,
+/// so `panicked` implies `ops == n + 1`, and `!panicked` implies the action
+/// made at most `n` user calls. With `armed = None`, no panic should escape.
+fn assert_panic_fired_as_expected(
+    op_label: &dyn fmt::Display,
+    armed: Option<u32>,
+    panicked: bool,
+    ops: u32,
+) {
+    match (armed, panicked) {
+        (Some(n), true) => {
+            // `saturating_add` so that observe mode (armed = u32::MAX) still
+            // produces a useful assertion message if a real panic surfaces,
+            // instead of an opaque debug-build overflow panic.
+            let expected = n.saturating_add(1);
+            assert_eq!(
+                ops, expected,
+                "op {op_label} (armed: {n}) panicked on user call {ops}, \
+                 expected call {expected}",
+            );
         }
-    })
-    .as_deref()
+        (Some(n), false) => assert!(
+            ops <= n,
+            "op {op_label} (armed: {n}) made {ops} user call(s) but \
+             did not panic — the panic countdown failed to fire",
+        ),
+        (None, true) => panic!(
+            "op {op_label} panicked unexpectedly with no armed \
+             countdown (ops: {ops})",
+        ),
+        (None, false) => {}
+    }
 }
 
 /// Records a per-op observation when observe mode is on. (This is a no-op when
@@ -382,87 +450,19 @@ fn record_observation(map_label: &'static str, action_label: &str, ops: u32) {
     file.write_all(line.as_bytes()).expect("wrote observation record");
 }
 
-/// Allocator wrapper whose methods tap into the same panic countdown as
-/// [`PanickyKey`].
+/// Returns the path to write observation records to, or `None` when
+/// observe mode is off.
 ///
-/// Where the panic fires relative to the inner call differs by method, and
-/// the difference is the point:
-///
-/// * `allocate`, `allocate_zeroed`, `grow`, `grow_zeroed`, and `shrink`
-///   panic *before* forwarding. This models an allocator that could not do
-///   the work and panicked instead of returning `Err`. The block the caller
-///   passed in stays valid, which is what the allocator-api2 contract
-///   requires of a `grow` or `shrink` that did not return `Ok`.
-/// * `deallocate` panics *after* forwarding. The block is gone, and the
-///   contract allows that: a block passed to `deallocate` is no longer
-///   allocated, whatever happens next. This is the case that catches a
-///   caller which still remembers the pointer, such as a `Vec` resize that
-///   frees the old block partway through a default `grow`.
-#[cfg(feature = "allocator-api2")]
-#[derive(Clone, Copy, Debug, Default)]
-pub struct PanickyAlloc<A>(pub A);
-
-// SAFETY:
-//
-// * On the non-panic path, every method forwards to the wrapped allocator
-//   with the same arguments.
-// * `allocate`, `allocate_zeroed`, `grow`, `grow_zeroed`, and `shrink` panic
-//   before the inner call, so no new pointer is observable and the caller's
-//   block is untouched.
-// * `deallocate` panics after the inner call. The block has been passed to
-//   `deallocate`, so by the contract it is no longer allocated, and the
-//   panic does not change that.
-#[cfg(feature = "allocator-api2")]
-unsafe impl<A: Allocator> Allocator for PanickyAlloc<A> {
-    fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
-        observe_panicky_call("alloc");
-        self.0.allocate(layout)
-    }
-
-    fn allocate_zeroed(
-        &self,
-        layout: Layout,
-    ) -> Result<NonNull<[u8]>, AllocError> {
-        observe_panicky_call("alloc");
-        self.0.allocate_zeroed(layout)
-    }
-
-    unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
-        // SAFETY: inherits from the wrapped allocator's contract.
-        unsafe { self.0.deallocate(ptr, layout) }
-        observe_panicky_call("dealloc");
-    }
-
-    unsafe fn grow(
-        &self,
-        ptr: NonNull<u8>,
-        old_layout: Layout,
-        new_layout: Layout,
-    ) -> Result<NonNull<[u8]>, AllocError> {
-        observe_panicky_call("grow");
-        // SAFETY: inherits from the wrapped allocator's contract.
-        unsafe { self.0.grow(ptr, old_layout, new_layout) }
-    }
-
-    unsafe fn grow_zeroed(
-        &self,
-        ptr: NonNull<u8>,
-        old_layout: Layout,
-        new_layout: Layout,
-    ) -> Result<NonNull<[u8]>, AllocError> {
-        observe_panicky_call("grow");
-        // SAFETY: inherits from the wrapped allocator's contract.
-        unsafe { self.0.grow_zeroed(ptr, old_layout, new_layout) }
-    }
-
-    unsafe fn shrink(
-        &self,
-        ptr: NonNull<u8>,
-        old_layout: Layout,
-        new_layout: Layout,
-    ) -> Result<NonNull<[u8]>, AllocError> {
-        observe_panicky_call("shrink");
-        // SAFETY: inherits from the wrapped allocator's contract.
-        unsafe { self.0.shrink(ptr, old_layout, new_layout) }
-    }
+/// Observe mode is enabled by setting `IDDQD_PANIC_OBSERVE` to the output file
+/// path.
+pub fn observe_output_path() -> Option<&'static Utf8Path> {
+    static PATH: OnceLock<Option<Utf8PathBuf>> = OnceLock::new();
+    PATH.get_or_init(|| match std::env::var("IDDQD_PANIC_OBSERVE") {
+        Ok(s) => Some(Utf8PathBuf::from(s)),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(std::env::VarError::NotUnicode(_)) => {
+            panic!("IDDQD_PANIC_OBSERVE must be valid UTF-8")
+        }
+    })
+    .as_deref()
 }
