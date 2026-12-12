@@ -13,7 +13,7 @@ use iddqd::{
     internal::{ValidateChaos, ValidateCompact},
     tri_upcast,
 };
-use iddqd_test_utils::{
+use iddqd_test_base::{
     panic_safety::{PanickyKey, arm_panic_after, disarm_panic},
     unwind::catch_panic,
 };
@@ -1446,10 +1446,10 @@ fn pop_after_chaos_no_ub() {
 mod allocator_tests {
     use super::*;
     use allocator_api2::alloc::Global;
-    use iddqd_test_utils::{
-        alloc_failure::{FailingAlloc, with_failing_alloc},
-        panic_safety::{PanickyAlloc, arm_panic_after, disarm_panic},
+    use iddqd_test_base::panic_safety::{
+        PanickyAlloc, arm_panic_after, disarm_panic,
     };
+    use iddqd_test_utils::alloc_failure::{FailingAlloc, with_failing_alloc};
     use std::{collections::BTreeSet, panic::AssertUnwindSafe};
 
     // An allocator panic during shrink_to_fit must leave the tables and the

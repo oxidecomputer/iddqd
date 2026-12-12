@@ -159,33 +159,12 @@ pub(crate) fn draw_lookup_keys123(
 ))]
 pub(crate) const MAX_PANIC_KEY: u32 = 63;
 
+/// The largest countdown to arm an operation with.
+///
+/// The longest observed per-op user-call count is just over 500 (bulk ops like
+/// `retain`/`extend` on a filled map), so this leaves some headroom above that.
 #[cfg(any(
     feature = "std",
     all(feature = "default-hasher", feature = "allocator-api2")
 ))]
-pub(crate) fn draw_armed(tc: &TestCase) -> Option<u32> {
-    use iddqd_test_utils::panic_safety::observe_output_path;
-
-    if observe_output_path().is_some() {
-        // In observation mode, set the countdown to `u32::MAX` to avoid
-        // panicking.
-        return Some(u32::MAX);
-    }
-
-    // hegel has no native way to do weighted choices, so reconstruct a biased
-    // proptest distribution with a bucket selector:
-    //
-    // * Mostly disarmed so the map gets filled.
-    // * When armed, dense coverage of early panics and sparser coverage of
-    //   the long tail. The longest observed per-op user-call count is just
-    //   over 500 (bulk ops like `retain`/`extend` on a filled map). The 639
-    //   ceiling leaves some headroom above that.
-    match tc.draw(gs::integers::<u32>().max_value(10)) {
-        0..=6 => None,
-        7 | 8 => Some(tc.draw(gs::integers::<u32>().max_value(15))),
-        9 => Some(tc.draw(gs::integers::<u32>().min_value(16).max_value(127))),
-        10.. => {
-            Some(tc.draw(gs::integers::<u32>().min_value(128).max_value(639)))
-        }
-    }
-}
+pub(crate) const MAX_ARMED: u32 = 639;

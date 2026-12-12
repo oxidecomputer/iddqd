@@ -544,6 +544,7 @@ dependencies = [
  "foldhash",
  "hashbrown 0.17.1",
  "hegeltest",
+ "iddqd-test-base",
  "iddqd-test-utils",
  "postcard",
  "proptest",
@@ -583,15 +584,24 @@ name = "iddqd-soteria-runner"
 version = "0.1.0"
 
 [[package]]
+name = "iddqd-test-base"
+version = "0.1.0"
+dependencies = [
+ "allocator-api2",
+ "camino",
+ "equivalent",
+ "hegeltest",
+]
+
+[[package]]
 name = "iddqd-test-utils"
 version = "0.1.0"
 dependencies = [
  "allocator-api2",
  "bumpalo",
- "camino",
- "equivalent",
  "hugealloc",
  "iddqd",
+ "iddqd-test-base",
  "postcard",
  "proptest",
  "serde",

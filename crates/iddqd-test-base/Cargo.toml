@@ -1,0 +1,22 @@
+[package]
+name = "iddqd-test-base"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+allocator-api2 = { workspace = true, optional = true }
+camino.workspace = true
+equivalent.workspace = true
+hegeltest.workspace = true
+
+[features]
+allocator-api2 = ["dep:allocator-api2"]
+
+[package.metadata.release]
+release = false
