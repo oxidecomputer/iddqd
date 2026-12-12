@@ -5,7 +5,7 @@
 ![License: MIT OR Apache-2.0](https://img.shields.io/crates/l/iddqd-btree.svg?)
 [![crates.io](https://img.shields.io/crates/v/iddqd-btree.svg?logo=rust)](https://crates.io/crates/iddqd-btree)
 [![docs.rs](https://img.shields.io/docsrs/iddqd-btree.svg?logo=docs.rs)](https://docs.rs/iddqd-btree)
-[![Rust: ^1.88.0](https://img.shields.io/badge/rust-%5E1.88.0-93450a.svg?logo=rust)](https://doc.rust-lang.org/cargo/reference/manifest.html#the-rust-version-field)
+[![Rust: ^1.89.0](https://img.shields.io/badge/rust-%5E1.89.0-93450a.svg?logo=rust)](https://doc.rust-lang.org/cargo/reference/manifest.html#the-rust-version-field)
 <!-- cargo-sync-rdme ]] -->
 <!-- cargo-sync-rdme rustdoc [[ -->
 A fork of std’s BTreeMap (Rust 1.100.1, commit 20ddd0171) that iddqd uses to
