@@ -1167,53 +1167,50 @@ fn proptest_arbitrary_map(map: TriHashMap<TestItem, HashBuilder, Alloc>) {
 }
 
 #[cfg(all(feature = "default-hasher", feature = "allocator-api2"))]
-#[derive(Clone, Debug)]
-struct PanickyHashItem {
-    key1: u32,
-    key2: u32,
-    key3: u32,
-}
-
-#[cfg(all(feature = "default-hasher", feature = "allocator-api2"))]
-impl TriHashItem for PanickyHashItem {
-    type K1<'a> = iddqd_test_base::panic_safety::PanickyKey;
-    type K2<'a> = iddqd_test_base::panic_safety::PanickyKey;
-    type K3<'a> = iddqd_test_base::panic_safety::PanickyKey;
-
-    fn key1(&self) -> Self::K1<'_> {
-        iddqd_test_base::panic_safety::observe_panicky_call("key1");
-        iddqd_test_base::panic_safety::PanickyKey(self.key1)
-    }
-
-    fn key2(&self) -> Self::K2<'_> {
-        iddqd_test_base::panic_safety::observe_panicky_call("key2");
-        iddqd_test_base::panic_safety::PanickyKey(self.key2)
-    }
-
-    fn key3(&self) -> Self::K3<'_> {
-        iddqd_test_base::panic_safety::observe_panicky_call("key3");
-        iddqd_test_base::panic_safety::PanickyKey(self.key3)
-    }
-
-    tri_upcast!();
-}
-
-#[cfg(all(feature = "default-hasher", feature = "allocator-api2"))]
-impl Drop for PanickyHashItem {
-    fn drop(&mut self) {
-        iddqd_test_base::panic_safety::observe_panicky_call("item-drop");
-    }
-}
-
-#[cfg(all(feature = "default-hasher", feature = "allocator-api2"))]
 mod proptest_panic_safety {
     use super::*;
     use crate::hegel_support::{MAX_ARMED, MAX_PANIC_KEY};
     use allocator_api2::alloc::Global;
     use iddqd_test_base::panic_safety::{
         PanicSafety, PanickyAlloc, PanickyKey, PanickySearchKey, Pending,
-        draw_armed, drop_unarmed, sorted_keys,
+        draw_armed, drop_unarmed, observe_panicky_call, sorted_keys,
     };
+
+    #[derive(Clone, Debug)]
+    struct PanickyHashItem {
+        key1: u32,
+        key2: u32,
+        key3: u32,
+    }
+
+    impl TriHashItem for PanickyHashItem {
+        type K1<'a> = PanickyKey;
+        type K2<'a> = PanickyKey;
+        type K3<'a> = PanickyKey;
+
+        fn key1(&self) -> Self::K1<'_> {
+            observe_panicky_call("key1");
+            PanickyKey(self.key1)
+        }
+
+        fn key2(&self) -> Self::K2<'_> {
+            observe_panicky_call("key2");
+            PanickyKey(self.key2)
+        }
+
+        fn key3(&self) -> Self::K3<'_> {
+            observe_panicky_call("key3");
+            PanickyKey(self.key3)
+        }
+
+        tri_upcast!();
+    }
+
+    impl Drop for PanickyHashItem {
+        fn drop(&mut self) {
+            observe_panicky_call("item-drop");
+        }
+    }
 
     type PanickyMap = TriHashMap<
         PanickyHashItem,
@@ -1228,12 +1225,12 @@ mod proptest_panic_safety {
     }
 
     impl PanicMachine {
-        fn armed_op(
+        fn armed_op<F: FnOnce(&mut PanickyMap)>(
             &mut self,
             tc: &TestCase,
             label: &'static str,
             panic_safety: PanicSafety,
-            op: impl FnOnce(&mut PanickyMap),
+            op: F,
         ) {
             // hegel runs the `#[invariant(always_run)]` (which consumes
             // `pending`) after every successful rule, so `pending` must be

@@ -1271,35 +1271,35 @@ fn proptest_arbitrary_map(map: IdOrdMap<TestItem>) {
     assert_eq!(count, len);
 }
 
-#[derive(Clone, Debug)]
-struct PanickyOrdItem {
-    key: u32,
-}
-
-impl IdOrdItem for PanickyOrdItem {
-    type Key<'a> = iddqd_test_base::panic_safety::PanickyKey;
-
-    fn key(&self) -> Self::Key<'_> {
-        iddqd_test_base::panic_safety::observe_panicky_call("key");
-        iddqd_test_base::panic_safety::PanickyKey(self.key)
-    }
-
-    id_upcast!();
-}
-
-impl Drop for PanickyOrdItem {
-    fn drop(&mut self) {
-        iddqd_test_base::panic_safety::observe_panicky_call("item-drop");
-    }
-}
-
 mod proptest_panic_safety {
     use super::*;
     use crate::hegel_support::{MAX_ARMED, MAX_PANIC_KEY};
     use iddqd_test_base::panic_safety::{
         PanicSafety, PanickyKey, PanickySearchKey, Pending, draw_armed,
-        drop_unarmed, sorted_keys,
+        drop_unarmed, observe_panicky_call, sorted_keys,
     };
+
+    #[derive(Clone, Debug)]
+    struct PanickyOrdItem {
+        key: u32,
+    }
+
+    impl IdOrdItem for PanickyOrdItem {
+        type Key<'a> = PanickyKey;
+
+        fn key(&self) -> Self::Key<'_> {
+            observe_panicky_call("key");
+            PanickyKey(self.key)
+        }
+
+        id_upcast!();
+    }
+
+    impl Drop for PanickyOrdItem {
+        fn drop(&mut self) {
+            observe_panicky_call("item-drop");
+        }
+    }
 
     struct PanicMachine {
         map: IdOrdMap<PanickyOrdItem>,
@@ -1308,12 +1308,12 @@ mod proptest_panic_safety {
     }
 
     impl PanicMachine {
-        fn armed_op(
+        fn armed_op<F: FnOnce(&mut IdOrdMap<PanickyOrdItem>)>(
             &mut self,
             tc: &TestCase,
             label: &'static str,
             panic_safety: PanicSafety,
-            op: impl FnOnce(&mut IdOrdMap<PanickyOrdItem>),
+            op: F,
         ) {
             // hegel runs the `#[invariant(always_run)]` (which consumes
             // `pending`) after every successful rule, so `pending` must be
