@@ -6,6 +6,7 @@ use iddqd::{
     IdOrdItem, IdOrdMap, id_ord_map, id_upcast,
     internal::{ValidateChaos, ValidateCompact},
 };
+use iddqd_test_base::unwind::catch_panic;
 use iddqd_test_utils::{
     borrowed_item::BorrowedItem,
     eq_props::{assert_eq_props, assert_ne_props},
@@ -14,7 +15,6 @@ use iddqd_test_utils::{
         ChaosEq, ChaosOrd, ItemMap, KeyChaos, TestItem, TestKey1,
         assert_iter_eq, without_chaos,
     },
-    unwind::catch_panic,
 };
 use std::{
     borrow::Cow,
@@ -1277,11 +1277,11 @@ struct PanickyOrdItem {
 }
 
 impl IdOrdItem for PanickyOrdItem {
-    type Key<'a> = iddqd_test_utils::panic_safety::PanickyKey;
+    type Key<'a> = iddqd_test_base::panic_safety::PanickyKey;
 
     fn key(&self) -> Self::Key<'_> {
-        iddqd_test_utils::panic_safety::observe_panicky_call("key");
-        iddqd_test_utils::panic_safety::PanickyKey(self.key)
+        iddqd_test_base::panic_safety::observe_panicky_call("key");
+        iddqd_test_base::panic_safety::PanickyKey(self.key)
     }
 
     id_upcast!();
@@ -1289,31 +1289,22 @@ impl IdOrdItem for PanickyOrdItem {
 
 impl Drop for PanickyOrdItem {
     fn drop(&mut self) {
-        iddqd_test_utils::panic_safety::observe_panicky_call("item-drop");
+        iddqd_test_base::panic_safety::observe_panicky_call("item-drop");
     }
 }
 
 mod proptest_panic_safety {
     use super::*;
-    use crate::hegel_support::{MAX_PANIC_KEY, draw_armed};
-    use iddqd_test_utils::panic_safety::{
-        PanicSafety, PanickyKey, PanickySearchKey,
-        assert_panic_fired_as_expected, assert_post_op_invariants,
-        drop_unarmed, record_observation, run_armed, sorted_keys,
+    use crate::hegel_support::{MAX_ARMED, MAX_PANIC_KEY};
+    use iddqd_test_base::panic_safety::{
+        PanicSafety, PanickyKey, PanickySearchKey, Pending, draw_armed,
+        drop_unarmed, sorted_keys,
     };
 
     struct PanicMachine {
         map: IdOrdMap<PanickyOrdItem>,
         step: usize,
-        pending: Option<Pending>,
-    }
-
-    struct Pending {
-        label: &'static str,
-        panic_safety: PanicSafety,
-        armed: Option<u32>,
-        panicked: bool,
-        pre_state: Vec<u32>,
+        pending: Option<Pending<u32>>,
     }
 
     impl PanicMachine {
@@ -1332,21 +1323,18 @@ mod proptest_panic_safety {
                 self.pending.is_none(),
                 "previous op's post-op invariant did not run before this op",
             );
-            let armed = draw_armed(tc);
+            let armed = draw_armed(tc, MAX_ARMED);
             let pre_state = sorted_keys(&self.map, |item| item.key);
-            let (panicked, ops) = run_armed(armed, || op(&mut self.map));
-            record_observation("id_ord_map", label, ops);
-            assert_panic_fired_as_expected(&label, armed, panicked, ops);
-
             // `self.pending` is set at the end of this function, after all
             // fallible draws.
-            self.pending = Some(Pending {
+            self.pending = Some(Pending::run_armed(
+                "id_ord_map",
                 label,
                 panic_safety,
                 armed,
-                panicked,
                 pre_state,
-            });
+                || op(&mut self.map),
+            ));
         }
     }
 
@@ -1516,16 +1504,9 @@ mod proptest_panic_safety {
                     )
                 });
             let post_state = sorted_keys(&self.map, |item| item.key);
-            assert_post_op_invariants(
-                step,
-                &p.label,
-                p.armed,
-                p.panicked,
-                p.panic_safety,
-                &p.pre_state,
-                &post_state,
-                |&k| self.map.contains_key(&PanickySearchKey(k)),
-            );
+            p.assert_post_op_invariants(step, &post_state, |&k| {
+                self.map.contains_key(&PanickySearchKey(k))
+            });
             self.step += 1;
         }
     }

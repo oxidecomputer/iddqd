@@ -12,10 +12,9 @@ workspace = true
 [dependencies]
 allocator-api2 = { workspace = true, optional = true }
 bumpalo = { workspace = true, optional = true }
-camino.workspace = true
-equivalent.workspace = true
 hugealloc = { workspace = true, optional = true }
 iddqd.workspace = true
+iddqd-test-base.workspace = true
 postcard = { workspace = true, optional = true }
 proptest.workspace = true
 serde = { workspace = true, features = ["derive"], optional = true }

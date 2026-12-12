@@ -1176,23 +1176,23 @@ struct PanickyHashItem {
 
 #[cfg(all(feature = "default-hasher", feature = "allocator-api2"))]
 impl TriHashItem for PanickyHashItem {
-    type K1<'a> = iddqd_test_utils::panic_safety::PanickyKey;
-    type K2<'a> = iddqd_test_utils::panic_safety::PanickyKey;
-    type K3<'a> = iddqd_test_utils::panic_safety::PanickyKey;
+    type K1<'a> = iddqd_test_base::panic_safety::PanickyKey;
+    type K2<'a> = iddqd_test_base::panic_safety::PanickyKey;
+    type K3<'a> = iddqd_test_base::panic_safety::PanickyKey;
 
     fn key1(&self) -> Self::K1<'_> {
-        iddqd_test_utils::panic_safety::observe_panicky_call("key1");
-        iddqd_test_utils::panic_safety::PanickyKey(self.key1)
+        iddqd_test_base::panic_safety::observe_panicky_call("key1");
+        iddqd_test_base::panic_safety::PanickyKey(self.key1)
     }
 
     fn key2(&self) -> Self::K2<'_> {
-        iddqd_test_utils::panic_safety::observe_panicky_call("key2");
-        iddqd_test_utils::panic_safety::PanickyKey(self.key2)
+        iddqd_test_base::panic_safety::observe_panicky_call("key2");
+        iddqd_test_base::panic_safety::PanickyKey(self.key2)
     }
 
     fn key3(&self) -> Self::K3<'_> {
-        iddqd_test_utils::panic_safety::observe_panicky_call("key3");
-        iddqd_test_utils::panic_safety::PanickyKey(self.key3)
+        iddqd_test_base::panic_safety::observe_panicky_call("key3");
+        iddqd_test_base::panic_safety::PanickyKey(self.key3)
     }
 
     tri_upcast!();
@@ -1201,19 +1201,18 @@ impl TriHashItem for PanickyHashItem {
 #[cfg(all(feature = "default-hasher", feature = "allocator-api2"))]
 impl Drop for PanickyHashItem {
     fn drop(&mut self) {
-        iddqd_test_utils::panic_safety::observe_panicky_call("item-drop");
+        iddqd_test_base::panic_safety::observe_panicky_call("item-drop");
     }
 }
 
 #[cfg(all(feature = "default-hasher", feature = "allocator-api2"))]
 mod proptest_panic_safety {
     use super::*;
-    use crate::hegel_support::{MAX_PANIC_KEY, draw_armed};
+    use crate::hegel_support::{MAX_ARMED, MAX_PANIC_KEY};
     use allocator_api2::alloc::Global;
-    use iddqd_test_utils::panic_safety::{
-        PanicSafety, PanickyAlloc, PanickyKey, PanickySearchKey,
-        assert_panic_fired_as_expected, assert_post_op_invariants,
-        drop_unarmed, record_observation, run_armed, sorted_keys,
+    use iddqd_test_base::panic_safety::{
+        PanicSafety, PanickyAlloc, PanickyKey, PanickySearchKey, Pending,
+        draw_armed, drop_unarmed, sorted_keys,
     };
 
     type PanickyMap = TriHashMap<
@@ -1225,15 +1224,7 @@ mod proptest_panic_safety {
     struct PanicMachine {
         map: PanickyMap,
         step: usize,
-        pending: Option<Pending>,
-    }
-
-    struct Pending {
-        label: &'static str,
-        panic_safety: PanicSafety,
-        armed: Option<u32>,
-        panicked: bool,
-        pre_state: Vec<(u32, u32, u32)>,
+        pending: Option<Pending<(u32, u32, u32)>>,
     }
 
     impl PanicMachine {
@@ -1252,23 +1243,20 @@ mod proptest_panic_safety {
                 self.pending.is_none(),
                 "previous op's post-op invariant did not run before this op",
             );
-            let armed = draw_armed(tc);
+            let armed = draw_armed(tc, MAX_ARMED);
             let pre_state = sorted_keys(&self.map, |item| {
                 (item.key1, item.key2, item.key3)
             });
-            let (panicked, ops) = run_armed(armed, || op(&mut self.map));
-            record_observation("tri_hash_map", label, ops);
-            assert_panic_fired_as_expected(&label, armed, panicked, ops);
-
             // `self.pending` is set at the end of this function, after all
             // fallible draws.
-            self.pending = Some(Pending {
+            self.pending = Some(Pending::run_armed(
+                "tri_hash_map",
                 label,
                 panic_safety,
                 armed,
-                panicked,
                 pre_state,
-            });
+                || op(&mut self.map),
+            ));
         }
     }
 
@@ -1463,20 +1451,11 @@ mod proptest_panic_safety {
             let post_state = sorted_keys(&self.map, |item| {
                 (item.key1, item.key2, item.key3)
             });
-            assert_post_op_invariants(
-                step,
-                &p.label,
-                p.armed,
-                p.panicked,
-                p.panic_safety,
-                &p.pre_state,
-                &post_state,
-                |&(k1, k2, k3)| {
-                    self.map.contains_key1(&PanickySearchKey(k1))
-                        && self.map.contains_key2(&PanickySearchKey(k2))
-                        && self.map.contains_key3(&PanickySearchKey(k3))
-                },
-            );
+            p.assert_post_op_invariants(step, &post_state, |&(k1, k2, k3)| {
+                self.map.contains_key1(&PanickySearchKey(k1))
+                    && self.map.contains_key2(&PanickySearchKey(k2))
+                    && self.map.contains_key3(&PanickySearchKey(k3))
+            });
             self.step += 1;
         }
     }
