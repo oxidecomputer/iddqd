@@ -11,6 +11,7 @@ iddqd = { workspace = true, features = ["default-hasher", "std"] }
 
 [dev-dependencies]
 criterion.workspace = true
+iddqd-btree.workspace = true
 iddqd-test-utils = { workspace = true, features = ["std"] }
 
 [lints]

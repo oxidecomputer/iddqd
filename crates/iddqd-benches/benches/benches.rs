@@ -5,6 +5,9 @@
 //! * `get/...` — point lookup on a filled map. Swept across a wide
 //!   size range because the routine is cheap enough per iteration to
 //!   probe cache/scaling effects.
+//! * `get_random/...` — point lookup on a filled map with random keys.
+//!   Measures the typical cost of a lookup. Also compares `BTree` without
+//!   `ItemSet`, and a sorted `Vec` as a control.
 //! * `bulk_insert/...` — insert `N` records into a fresh map.
 //! * `churn/...` — pre-fill, then remove + reinsert the same key at
 //!   steady state.
@@ -39,9 +42,10 @@ use iddqd_benches::{
     RecordBorrowedU32, RecordLargeBorrowedU32, RecordLargeOwnedU32,
     RecordOwnedU32,
 };
+use iddqd_btree::{BTree, Entry};
 use iddqd_test_utils::test_item::{TestItem, TestKey1};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     hint::black_box,
 };
 
@@ -309,6 +313,166 @@ fn get_large_id_ord_map_borrowed(c: &mut Criterion) {
         |m| {
             m.get(&0);
         },
+    );
+}
+
+// ---------- get_random ------------------------------------------------------
+
+/// Size sweep for the `get_random` benches.
+const GET_RANDOM_SIZES: &[usize] =
+    &[1, 10, 100, 1_000, 10_000, 100_000, 1_000_000];
+
+/// Size sweep for the linear scan in `get_random`, which is too slow to be
+/// worth measuring on large inputs.
+const GET_RANDOM_LINEAR_SIZES: &[usize] = &[1, 10, 100, 1_000];
+
+/// The number of keys that a `get_random` bench cycles through.
+///
+/// This is a power of two so that the cycle is a mask, and large enough that
+/// the processor's branch predictor can't learn the sequence of lookups.
+const GET_RANDOM_KEYS: usize = 4096;
+
+/// Returns `GET_RANDOM_KEYS` keys that are all present in a map holding
+/// `0..size`, in a fixed pseudorandom order.
+fn random_keys(size: usize) -> Vec<u32> {
+    // This is a 64-bit linear congruential generator with Knuth's MMIX
+    // constants. It keeps the keys the same from run to run without a
+    // dependency on a random number crate.
+    let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
+    (0..GET_RANDOM_KEYS)
+        .map(|_| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            ((state >> 33) % size as u64) as u32
+        })
+        .collect()
+}
+
+/// Builds a collection of size `N` via `build`, then measures one `get` per
+/// iteration, each for a different key that is present.
+///
+/// The `get` callback is supposed to return whether the key was found. The
+/// result is passed to `black_box` so that the lookup can't be optimized away.
+///
+/// Unlike `bench_get`, which always looks up key 0, this measures a typical
+/// lookup.
+fn bench_get_random<M, B, G>(
+    c: &mut Criterion,
+    name: &str,
+    sizes: &[usize],
+    build: B,
+    get: G,
+) where
+    B: Fn(usize) -> M,
+    G: Fn(&M, u32) -> bool,
+{
+    let mut group = c.benchmark_group(name);
+    for &size in sizes {
+        group.bench_with_input(
+            BenchmarkId::from_parameter(size),
+            &size,
+            |b, &size| {
+                let map = build(size);
+                let keys = random_keys(size);
+                let mut next = 0;
+                b.iter(|| {
+                    let key = keys[next];
+                    next = (next + 1) % GET_RANDOM_KEYS;
+                    black_box(get(black_box(&map), key))
+                });
+            },
+        );
+    }
+    group.finish();
+}
+
+fn get_random_std_btree_set(c: &mut Criterion) {
+    bench_get_random(
+        c,
+        "get_random/std_btree_set",
+        GET_RANDOM_SIZES,
+        |n| (0..n as u32).collect::<BTreeSet<u32>>(),
+        |set, key| set.contains(&key),
+    );
+}
+
+fn get_random_btree(c: &mut Criterion) {
+    bench_get_random(
+        c,
+        "get_random/btree",
+        GET_RANDOM_SIZES,
+        |n| {
+            let mut tree = BTree::new();
+            for i in 0..n as u32 {
+                match tree.entry(|stored: &u32| stored.cmp(&i)) {
+                    Entry::Occupied(_) => {
+                        panic!("each key is inserted once")
+                    }
+                    Entry::Vacant(entry) => {
+                        entry.insert(i);
+                    }
+                }
+            }
+            tree
+        },
+        |tree, key| tree.find(|stored| stored.cmp(&key)).is_some(),
+    );
+}
+
+fn get_random_sorted_vec_binary(c: &mut Criterion) {
+    bench_get_random(
+        c,
+        "get_random/sorted_vec_binary",
+        GET_RANDOM_SIZES,
+        |n| (0..n as u32).collect::<Vec<u32>>(),
+        |vec, key| vec.binary_search(&key).is_ok(),
+    );
+}
+
+fn get_random_sorted_vec_linear(c: &mut Criterion) {
+    bench_get_random(
+        c,
+        "get_random/sorted_vec_linear",
+        GET_RANDOM_LINEAR_SIZES,
+        |n| (0..n as u32).collect::<Vec<u32>>(),
+        |vec, key| {
+            // The scan stops at the first element that isn't less than the key,
+            // matching searches within a B-tree node.
+            vec.iter().find(|&&stored| stored >= key) == Some(&key)
+        },
+    );
+}
+
+fn get_random_std_btree_map(c: &mut Criterion) {
+    bench_get_random(
+        c,
+        "get_random/std_btree_map",
+        GET_RANDOM_SIZES,
+        |n| {
+            let mut m = BTreeMap::new();
+            for i in 0..n as u32 {
+                m.insert(i, RecordOwnedU32::new(i));
+            }
+            m
+        },
+        |m, key| m.get(&key).is_some(),
+    );
+}
+
+fn get_random_id_ord_map(c: &mut Criterion) {
+    bench_get_random(
+        c,
+        "get_random/id_ord_map",
+        GET_RANDOM_SIZES,
+        |n| {
+            let mut m = IdOrdMap::new();
+            for i in 0..n as u32 {
+                m.insert_overwrite(RecordOwnedU32::new(i));
+            }
+            m
+        },
+        |m, key| m.get(&key).is_some(),
     );
 }
 
@@ -1354,6 +1518,12 @@ criterion_group!(
     get_large_id_hash_map_borrowed,
     get_large_id_ord_map_owned,
     get_large_id_ord_map_borrowed,
+    get_random_std_btree_set,
+    get_random_btree,
+    get_random_sorted_vec_binary,
+    get_random_sorted_vec_linear,
+    get_random_std_btree_map,
+    get_random_id_ord_map,
     bulk_insert_std_hash_map,
     bulk_insert_std_btree_map,
     bulk_insert_id_hash_map,
