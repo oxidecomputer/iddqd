@@ -87,7 +87,6 @@ macro_rules! id_hash_map {
 /// # Examples
 ///
 /// ```
-/// # #[cfg(feature = "std")] {
 /// use iddqd::{IdOrdItem, id_ord_map, id_upcast};
 ///
 /// #[derive(Debug)]
@@ -110,9 +109,7 @@ macro_rules! id_hash_map {
 /// };
 /// assert_eq!(map.get(&1).unwrap().name, "Alice");
 /// assert_eq!(map.get(&2).unwrap().name, "Bob");
-/// # }
 /// ```
-#[cfg(feature = "std")]
 #[macro_export]
 macro_rules! id_ord_map {
     ($($item:expr,)+) => { $crate::id_ord_map!($($item),+) };

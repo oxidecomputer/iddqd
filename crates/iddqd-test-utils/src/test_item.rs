@@ -1,13 +1,11 @@
 use iddqd::{
-    BiHashItem, BiHashMap, IdHashItem, IdHashMap, TriHashItem, TriHashMap,
-    bi_hash_map, bi_upcast,
+    BiHashItem, BiHashMap, IdHashItem, IdHashMap, IdOrdItem, IdOrdMap,
+    TriHashItem, TriHashMap, bi_hash_map, bi_upcast,
     errors::DuplicateItem,
-    id_hash_map, id_upcast,
+    id_hash_map, id_ord_map, id_upcast,
     internal::{ValidateCompact, ValidationError},
     tri_hash_map, tri_upcast,
 };
-#[cfg(feature = "std")]
-use iddqd::{IdOrdItem, IdOrdMap, id_ord_map};
 use iddqd_test_base::iter::collect_exact_size;
 use proptest::prelude::*;
 use std::{cell::Cell, fmt, iter::FusedIterator};
@@ -303,7 +301,6 @@ impl IdHashItem for TestItem {
     id_upcast!();
 }
 
-#[cfg(feature = "std")]
 impl IdOrdItem for TestItem {
     // A bit weird to return a reference to a u8, but this makes sure
     // reference-based keys work properly.
@@ -695,7 +692,6 @@ where
     }
 }
 
-#[cfg(feature = "std")]
 impl<T> ItemMap<T> for IdOrdMap<T>
 where
     T: IdOrdItem + Clone,
@@ -971,7 +967,6 @@ impl<'a, T: IdHashItem> IntoRef<'a, T>
     }
 }
 
-#[cfg(feature = "std")]
 impl<'a, T: IdOrdItem> IntoRef<'a, T> for id_ord_map::RefMut<'a, T> {
     fn into_ref(self) -> &'a T {
         self.into_ref()

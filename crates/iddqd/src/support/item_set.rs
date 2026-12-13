@@ -141,7 +141,6 @@ impl<T, A: Allocator> core::ops::Deref for GrowHandle<'_, T, A> {
 
 impl<'a, T, A: Allocator> GrowHandle<'a, T, A> {
     /// Returns the index that [`Self::insert`] will assign.
-    #[cfg_attr(not(feature = "std"), expect(dead_code))]
     #[inline]
     pub(crate) fn next_index(&self) -> ItemIndex {
         if self.free_head == ItemIndex::SENTINEL {
@@ -304,7 +303,6 @@ impl<T, A: Allocator> ItemSet<T, A> {
     /// Used by [`ItemSlotsPtr::new`] to build an allocator-agnostic raw
     /// pointer over the slot buffer for the per-map `IterMut` iterators.
     #[inline]
-    #[cfg_attr(not(feature = "std"), expect(dead_code))]
     pub(crate) fn slots_mut(&mut self) -> &mut [ItemSlot<T>] {
         &mut self.items
     }
@@ -749,7 +747,6 @@ impl<'a, T> ItemSlotsPtr<'a, T> {
     ///
     /// The returned handle borrows `slots` for `'a`.
     #[inline]
-    #[cfg_attr(not(feature = "std"), expect(dead_code))]
     pub(crate) fn new(slots: &'a mut [ItemSlot<T>]) -> Self {
         Self {
             start_ptr: slots.as_mut_ptr(),
@@ -779,7 +776,6 @@ impl<'a, T> ItemSlotsPtr<'a, T> {
     /// once. That is the only thing that keeps the returned `&mut T`
     /// references disjoint and aliasing-free.
     #[inline]
-    #[cfg_attr(not(feature = "std"), expect(dead_code))]
     pub(crate) unsafe fn get_mut(&mut self, index: ItemIndex) -> &'a mut T {
         let raw_index = index.as_u32() as usize;
         // Belt-and-suspenders bounds check. The outer index tables only ever
@@ -1069,7 +1065,6 @@ impl<T, A: Allocator> ConsumingItemSet<T, A> {
     ///
     /// Returns `None` if `index` is out of bounds or the slot has
     /// already been taken. O(1) regardless of position.
-    #[cfg_attr(not(feature = "std"), expect(dead_code))]
     #[inline]
     pub(crate) fn take(&mut self, index: ItemIndex) -> Option<T> {
         let slot = self.items.get_mut(index.as_u32() as usize)?;

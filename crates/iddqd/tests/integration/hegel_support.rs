@@ -153,18 +153,10 @@ pub(crate) fn draw_lookup_keys123(
     )
 }
 
-#[cfg(any(
-    feature = "std",
-    all(feature = "default-hasher", feature = "allocator-api2")
-))]
 pub(crate) const MAX_PANIC_KEY: u32 = 63;
 
 /// The largest countdown to arm an operation with.
 ///
 /// The longest observed per-op user-call count is just over 500 (bulk ops like
 /// `retain`/`extend` on a filled map), so this leaves some headroom above that.
-#[cfg(any(
-    feature = "std",
-    all(feature = "default-hasher", feature = "allocator-api2")
-))]
 pub(crate) const MAX_ARMED: u32 = 639;
