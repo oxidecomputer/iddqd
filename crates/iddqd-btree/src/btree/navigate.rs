@@ -13,7 +13,92 @@
 
 use super::node::{ForceResult::*, Handle, NodeRef, marker};
 use crate::alloc::AllocatorClone;
-use core::{hint, ptr};
+use core::{cmp::Ordering, hint, ptr};
+
+// `front` and `back` are always both `None` or both `Some`.
+pub(super) struct LeafRange<BorrowType, K, V> {
+    front:
+        Option<Handle<NodeRef<BorrowType, K, V, marker::Leaf>, marker::Edge>>,
+    back: Option<Handle<NodeRef<BorrowType, K, V, marker::Leaf>, marker::Edge>>,
+}
+
+impl<'a, K: 'a, V: 'a> Clone for LeafRange<marker::Immut<'a>, K, V> {
+    fn clone(&self) -> Self {
+        LeafRange { front: self.front, back: self.back }
+    }
+}
+
+impl<B, K, V> Default for LeafRange<B, K, V> {
+    fn default() -> Self {
+        LeafRange { front: None, back: None }
+    }
+}
+
+impl<BorrowType, K, V> LeafRange<BorrowType, K, V> {
+    pub(super) fn none() -> Self {
+        LeafRange { front: None, back: None }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.front == self.back
+    }
+}
+
+impl<'a, K, V> LeafRange<marker::Immut<'a>, K, V> {
+    #[inline]
+    pub(super) fn next_checked(&mut self) -> Option<(&'a K, &'a V)> {
+        self.perform_next_checked(|kv| kv.into_kv())
+    }
+
+    #[inline]
+    pub(super) fn next_back_checked(&mut self) -> Option<(&'a K, &'a V)> {
+        self.perform_next_back_checked(|kv| kv.into_kv())
+    }
+}
+
+impl<BorrowType: marker::BorrowType, K, V> LeafRange<BorrowType, K, V> {
+    /// If possible, extract some result from the following KV and move to the edge beyond it.
+    fn perform_next_checked<F, R>(&mut self, f: F) -> Option<R>
+    where
+        F: Fn(
+            &Handle<
+                NodeRef<BorrowType, K, V, marker::LeafOrInternal>,
+                marker::KV,
+            >,
+        ) -> R,
+    {
+        if self.is_empty() {
+            None
+        } else {
+            super::mem::replace(self.front.as_mut().unwrap(), |front| {
+                let kv = front.next_kv().ok().unwrap();
+                let result = f(&kv);
+                (kv.next_leaf_edge(), Some(result))
+            })
+        }
+    }
+
+    /// If possible, extract some result from the preceding KV and move to the edge beyond it.
+    fn perform_next_back_checked<F, R>(&mut self, f: F) -> Option<R>
+    where
+        F: Fn(
+            &Handle<
+                NodeRef<BorrowType, K, V, marker::LeafOrInternal>,
+                marker::KV,
+            >,
+        ) -> R,
+    {
+        if self.is_empty() {
+            None
+        } else {
+            super::mem::replace(self.back.as_mut().unwrap(), |back| {
+                let kv = back.next_back_kv().ok().unwrap();
+                let result = f(&kv);
+                (kv.next_back_leaf_edge(), Some(result))
+            })
+        }
+    }
+}
 
 enum LazyLeafHandle<BorrowType, K, V> {
     Root(NodeRef<BorrowType, K, V, marker::LeafOrInternal>), // not yet descended
@@ -181,6 +266,68 @@ fn full_range<BorrowType: marker::BorrowType, K, V>(
 impl<'a, K: 'a, V: 'a>
     NodeRef<marker::Immut<'a>, K, V, marker::LeafOrInternal>
 {
+    /// Finds the pair of leaf edges delimiting a specific range in a tree.
+    ///
+    /// The result is meaningful only if the tree is ordered consistently with
+    /// `cmp`. In that case, the result is empty exactly when no element is in
+    /// the range.
+    ///
+    /// Whatever `cmp` returns, the result is either empty (`front` and `back`
+    /// both `None`), or `front` is strictly before `back`. In the second case,
+    /// calls to `next_checked` and `next_back_checked` eventually bring the two
+    /// to the same edge, after returning exactly the elements between them.
+    pub(super) fn range_search<F>(
+        self,
+        mut cmp: F,
+    ) -> LeafRange<marker::Immut<'a>, K, V>
+    where
+        F: FnMut(&'a V) -> Ordering,
+    {
+        match self.search_tree_for_bifurcation(&mut cmp) {
+            Err(_) => LeafRange::none(),
+            // `search_tree_for_bifurcation` walks down from the root, following
+            // the edge the start search picks and the edge the end search
+            // picks. It stops at the first node where those are different
+            // edges, and returns `Ok` only then. At that node, the start edge
+            // is always to the left of the end edge, whatever `cmp` returns,
+            // because the end search only scans the elements after the one the
+            // start search stopped at.
+            //
+            // From that node, the front only goes down through the start edge,
+            // and the back only goes down through the end edge. In the tree's
+            // order, every element under the start edge comes before every
+            // element under the end edge, so the front ends up strictly before
+            // the back.
+            //
+            // (A lawless comparator can change which elements end up between
+            // the front and the back, but it cannot violate the front < back
+            // invariant.)
+            Ok((node, lower_edge_idx, upper_edge_idx)) => {
+                // SAFETY: `search_tree_for_bifurcation` returns valid edge
+                // indexes for `node`.
+                let mut lower_edge =
+                    unsafe { Handle::new_edge(node, lower_edge_idx) };
+                // SAFETY: As above.
+                let mut upper_edge =
+                    unsafe { Handle::new_edge(node, upper_edge_idx) };
+                loop {
+                    match (lower_edge.force(), upper_edge.force()) {
+                        (Leaf(f), Leaf(b)) => {
+                            return LeafRange { front: Some(f), back: Some(b) };
+                        }
+                        (Internal(f), Internal(b)) => {
+                            lower_edge =
+                                f.descend().find_lower_bound_edge(&mut cmp);
+                            upper_edge =
+                                b.descend().find_upper_bound_edge(&mut cmp);
+                        }
+                        _ => unreachable!("BTreeMap has different depths"),
+                    }
+                }
+            }
+        }
+    }
+
     /// Finds the pair of leaf edges delimiting an entire tree.
     pub(super) fn full_range(self) -> LazyLeafRange<marker::Immut<'a>, K, V> {
         full_range(self, self)

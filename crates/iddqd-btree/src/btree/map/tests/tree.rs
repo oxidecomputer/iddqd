@@ -1,13 +1,16 @@
 use super::*;
 use crate::{
-    BTree, Entry, IterMut,
+    BTree, Entry, IterMut, Range,
     testing::crash_test::{CrashTestDummy, Panic},
 };
 use hegel::{TestCase, generators as gs};
 use iddqd_test_base::iter::collect_exact_size;
 use std::{
+    boxed::Box,
     cell::Cell,
     collections::BTreeSet as NaiveSet,
+    iter,
+    ops::{Bound, RangeBounds},
     panic::{AssertUnwindSafe, UnwindSafe, catch_unwind},
     string::String,
 };
@@ -275,6 +278,156 @@ fn into_iter_debug_mid_iteration() {
     assert_eq!(format!("{iter:?}"), "IntoIter { len: 0, .. }");
 }
 
+fn cmp_30_to_60(value: &usize) -> Ordering {
+    match *value {
+        ..30 => Ordering::Less,
+        30..60 => Ordering::Equal,
+        60.. => Ordering::Greater,
+    }
+}
+
+fn height_2_tree() -> BTree<usize> {
+    let mut tree = BTree::new();
+    for value in 0..MIN_INSERTS_HEIGHT_2 {
+        insert(&mut tree, value);
+    }
+    assert_eq!(tree.map.height(), Some(2));
+    tree
+}
+
+/// Test that the following range traversals agree:
+///
+/// * The range is walked forward.
+/// * The range is walked backward via `rev()`.
+/// * The range is walked with `next` and `next_back` alternating.
+fn range_traversals<T: Debug + PartialEq>(range: Range<'_, T>) -> Vec<&T> {
+    let forward: Vec<&T> = range.clone().collect();
+    let backward: Vec<&T> = {
+        let mut items: Vec<&T> = range.clone().rev().collect();
+        items.reverse();
+        items
+    };
+    assert_eq!(forward, backward, "forward and backward traversals agree");
+
+    let mut range = range;
+    let mut front = Vec::new();
+    let mut back = Vec::new();
+    while let Some(item) = range.next() {
+        front.push(item);
+        let Some(item) = range.next_back() else { break };
+        back.push(item);
+    }
+    assert!(range.next().is_none() && range.next_back().is_none());
+    front.extend(back.into_iter().rev());
+    assert_eq!(forward, front, "interleaved traversal agrees");
+    forward
+}
+
+#[test]
+fn range_comparator_refs_outlive_call() {
+    let tree = height_2_tree();
+    let mut compared: Vec<&usize> = Vec::new();
+    let range = tree.range(|stored| {
+        compared.push(stored);
+        cmp_30_to_60(stored)
+    });
+    assert_eq!(range.count(), 30);
+    assert!(!compared.is_empty());
+    for stored in compared {
+        assert_eq!(
+            tree.find(|other| other.cmp(stored)),
+            Some(stored),
+            "each compared element is in the tree"
+        );
+    }
+}
+
+#[test]
+fn range_lawless_cmp() {
+    let tree = height_2_tree();
+
+    let cycle = [Ordering::Less, Ordering::Greater, Ordering::Equal];
+    let cycling = |offset: usize| {
+        let mut calls = offset;
+        move |_: &usize| {
+            let ord = cycle[calls % cycle.len()];
+            calls += 1;
+            ord
+        }
+    };
+    // Like std's `test_range_finding_ill_order_in_range_ord`, this is
+    // consistent for its first call and reversed after that.
+    let mut flipping_calls = 0;
+    let flipping = move |value: &usize| {
+        let ord = cmp_30_to_60(value);
+        flipping_calls += 1;
+        if flipping_calls > 1 { ord.reverse() } else { ord }
+    };
+
+    let ranges = (0..cycle.len())
+        .map(|offset| tree.range(cycling(offset)))
+        .chain(iter::once(tree.range(flipping)));
+    for range in ranges {
+        let items = range_traversals(range);
+        for pair in items.windows(2) {
+            assert!(pair[0] < pair[1], "items are strictly ascending");
+        }
+    }
+    check(&tree);
+}
+
+#[test]
+fn range_boundaries() {
+    let mut emptied = BTree::new();
+    insert(&mut emptied, 0);
+    remove(&mut emptied, &0);
+    let mut leaf = BTree::new();
+    for value in 0..5 {
+        insert(&mut leaf, value);
+    }
+    let trees = [
+        (BTree::new(), None),
+        (emptied, Some(0)),
+        (leaf, Some(0)),
+        (height_2_tree(), Some(2)),
+    ];
+
+    for (tree, height) in &trees {
+        assert_eq!(tree.map.height(), *height);
+        let mut cases: Vec<Box<dyn Fn(&usize) -> Ordering>> = vec![
+            Box::new(|_| Ordering::Less),
+            Box::new(|_| Ordering::Equal),
+            Box::new(|_| Ordering::Greater),
+        ];
+        // Every node has a last element, so for some `k` the lower search ends
+        // at a node's last KV and the upper search starts at the node's length.
+        for k in 0..tree.len() {
+            cases.push(Box::new(move |value| value.cmp(&k)));
+            // Miri is too slow to run these for every `k`, so under Miri they
+            // only run for every 8th `k`. That still gives us sufficient
+            // coverage for a descent below the split that lands in the middle
+            // of a node, and `find_upper_bound_index` stepping over several
+            // `Equal` elements in an internal node from a nonzero
+            // `start_index`.
+            if cfg!(miri) && k % 8 != 0 {
+                continue;
+            }
+            cases.push(Box::new(move |value| {
+                if *value < k { Ordering::Less } else { Ordering::Equal }
+            }));
+            cases.push(Box::new(move |value| {
+                if *value <= k { Ordering::Equal } else { Ordering::Greater }
+            }));
+        }
+
+        for cmp in &cases {
+            let expected: Vec<&usize> =
+                tree.iter().filter(|value| cmp(value).is_eq()).collect();
+            assert_eq!(range_traversals(tree.range(cmp)), expected);
+        }
+    }
+}
+
 const MAX_VALUE: u32 = 300;
 
 fn draw_random_value(tc: &TestCase) -> u32 {
@@ -293,6 +446,14 @@ fn draw_lookup_value(tc: &TestCase, naive: &NaiveSet<u32>) -> u32 {
         *naive.iter().nth(idx).expect("idx is less than naive.len()")
     } else {
         draw_random_value(tc)
+    }
+}
+
+fn draw_bound(tc: &TestCase, naive: &NaiveSet<u32>) -> Bound<u32> {
+    match tc.draw(gs::integers::<u8>().max_value(2)) {
+        0 => Bound::Unbounded,
+        1 => Bound::Included(draw_lookup_value(tc, naive)),
+        _ => Bound::Excluded(draw_lookup_value(tc, naive)),
     }
 }
 
@@ -349,6 +510,55 @@ impl BTreeMachine {
         let naive_res = self.naive.get(&value);
 
         assert_eq!(tree_res, naive_res);
+    }
+
+    #[rule]
+    fn range(&mut self, tc: TestCase) {
+        let start = draw_bound(&tc, &self.naive);
+        let end = draw_bound(&tc, &self.naive);
+        let cmp = |value: &u32| {
+            let below_start = match start {
+                Bound::Included(start) => *value < start,
+                Bound::Excluded(start) => *value <= start,
+                Bound::Unbounded => false,
+            };
+            let above_end = match end {
+                Bound::Included(end) => *value > end,
+                Bound::Excluded(end) => *value >= end,
+                Bound::Unbounded => false,
+            };
+            if below_start {
+                Ordering::Less
+            } else if above_end {
+                Ordering::Greater
+            } else {
+                Ordering::Equal
+            }
+        };
+
+        let range = self.tree.range(cmp);
+        let expected: Vec<&u32> = self
+            .naive
+            .iter()
+            .filter(|value| (start, end).contains(value))
+            .collect();
+        assert_eq!(range.clone().last(), expected.last().copied());
+        assert_eq!(format!("{range:?}"), format!("{expected:?}"));
+        assert_eq!(range_traversals(range), expected);
+    }
+
+    #[rule]
+    fn range_bucket(&mut self, tc: TestCase) {
+        let width = tc.draw(gs::integers::<u32>().min_value(2).max_value(40));
+        let bucket = draw_lookup_value(&tc, &self.naive) / width;
+
+        let range = self.tree.range(|value| (value / width).cmp(&bucket));
+        let expected: Vec<&u32> = self
+            .naive
+            .iter()
+            .filter(|value| *value / width == bucket)
+            .collect();
+        assert_eq!(range_traversals(range), expected);
     }
 
     #[rule]

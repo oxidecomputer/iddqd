@@ -130,6 +130,102 @@ impl<'a, K: 'a, V: 'a>
             }
         }
     }
+
+    /// Descends to the nearest node where the edge matching the lower bound of
+    /// the range is different from the edge matching the upper bound, i.e., the
+    /// nearest node that has at least one element contained in the range.
+    ///
+    /// If found, returns an `Ok` with that node and the strictly ascending pair
+    /// of edge indices in the node delimiting the range.
+    ///
+    /// If not found, returns an `Err` with the leaf edge matching the entire
+    /// range.
+    ///
+    /// The result is meaningful only if the tree is ordered consistently with
+    /// `cmp`.
+    pub(super) fn search_tree_for_bifurcation<F>(
+        mut self,
+        cmp: &mut F,
+    ) -> Result<
+        (Self, usize, usize),
+        Handle<NodeRef<marker::Immut<'a>, K, V, marker::Leaf>, marker::Edge>,
+    >
+    where
+        F: FnMut(&'a V) -> Ordering,
+    {
+        // std carries a `SearchBound` for each side into the child nodes, and
+        // stops comparing once a bound matches a key exactly. A closure is
+        // intended to match many elements, so neither search stops comparing
+        // early.
+        loop {
+            let (lower_edge_idx, upper_edge_idx) =
+                match self.find_lower_bound_index(cmp) {
+                    IndexResult::KV(idx) => {
+                        // The lower search has already compared the element at
+                        // `idx`, and it's in the range, so the upper search
+                        // starts after it.
+                        let upper_edge_idx =
+                            self.find_upper_bound_index(cmp, idx + 1);
+                        (idx, upper_edge_idx)
+                    }
+                    // If `idx < len`, the element at `idx` is above the range,
+                    // and so is everything after it, so the range ends at the
+                    // same edge. `Edge(len)` means that every element in the
+                    // node is below the range.
+                    IndexResult::Edge(idx) => (idx, idx),
+                };
+
+            // If this check ever let the start edge be after the end edge,
+            // iteration would walk off the end of the tree and abort.
+            if lower_edge_idx < upper_edge_idx {
+                return Ok((self, lower_edge_idx, upper_edge_idx));
+            }
+            debug_assert_eq!(lower_edge_idx, upper_edge_idx);
+
+            // SAFETY: `find_lower_bound_index` guarantees that `lower_edge_idx
+            // <= self.len()`, whether it came from a `KV` or an `Edge`.
+            let common_edge = unsafe { Handle::new_edge(self, lower_edge_idx) };
+            match common_edge.force() {
+                Leaf(common_edge) => return Err(common_edge),
+                Internal(common_edge) => self = common_edge.descend(),
+            }
+        }
+    }
+
+    /// Finds an edge in the node delimiting the lower bound of a range.
+    ///
+    /// The result is meaningful only if the tree is ordered consistently with
+    /// `cmp`.
+    pub(super) fn find_lower_bound_edge<F>(
+        self,
+        cmp: &mut F,
+    ) -> Handle<Self, marker::Edge>
+    where
+        F: FnMut(&'a V) -> Ordering,
+    {
+        let (IndexResult::KV(edge_idx) | IndexResult::Edge(edge_idx)) =
+            self.find_lower_bound_index(cmp);
+        // SAFETY: `find_lower_bound_index` guarantees that `edge_idx <=
+        // self.len()`, whether it came from a `KV` or an `Edge`.
+        unsafe { Handle::new_edge(self, edge_idx) }
+    }
+
+    /// Finds an edge in the node delimiting the upper bound of a range.
+    ///
+    /// The result is meaningful only if the tree is ordered consistently with
+    /// `cmp`.
+    pub(super) fn find_upper_bound_edge<F>(
+        self,
+        cmp: &mut F,
+    ) -> Handle<Self, marker::Edge>
+    where
+        F: FnMut(&'a V) -> Ordering,
+    {
+        let edge_idx = self.find_upper_bound_index(cmp, 0);
+        // SAFETY: `find_upper_bound_index` guarantees that `edge_idx <=
+        // self.len()`.
+        unsafe { Handle::new_edge(self, edge_idx) }
+    }
 }
 
 impl<'a, K: 'a, V: 'a, Type> NodeRef<marker::Immut<'a>, K, V, Type> {
@@ -165,5 +261,50 @@ impl<'a, K: 'a, V: 'a, Type> NodeRef<marker::Immut<'a>, K, V, Type> {
             }
         }
         IndexResult::Edge(vals.len())
+    }
+
+    /// Finds an edge index in the node delimiting the lower bound of a range.
+    ///
+    /// The result is meaningful only if the tree is ordered consistently with
+    /// `cmp`.
+    ///
+    /// Regardless of whether `cmp` is well-defined:
+    ///
+    /// * If the return value is `KV(idx)`, then `idx < len`.
+    /// * If the return value is `Edge(idx)`, then `idx <= len`.
+    fn find_lower_bound_index<F>(&self, cmp: &mut F) -> IndexResult
+    where
+        F: FnMut(&'a V) -> Ordering,
+    {
+        // The range starts at the first element for which `cmp` doesn't return
+        // `Less` -- this is exactly where `find_index_by` stops. `KV` means
+        // that element is in the range, and `Edge` means it's past the end of
+        // the range, or that there's no such element.
+        self.find_index_by(cmp, 0)
+    }
+
+    /// Returns the edge index of the first element at or after `start_index`
+    /// for which `cmp` returns `Greater`, or `len` if there is none.
+    ///
+    /// Regardless of whether `cmp` is well-defined, the return value is akin to
+    /// `IndexResult::Edge(idx)`, i.e., `start_index <= idx <= len`.
+    fn find_upper_bound_index<F>(
+        &self,
+        cmp: &mut F,
+        mut start_index: usize,
+    ) -> usize
+    where
+        F: FnMut(&'a V) -> Ordering,
+    {
+        // The range ends before the first element from `start_index` onwards
+        // for which `cmp` returns `Greater`. (Unlike std, this doesn't stop at
+        // an `Equal`, because a closure is expected to return `Equal` for many
+        // elements, and the range has to cover all of them.)
+        loop {
+            match self.find_index_by(cmp, start_index) {
+                IndexResult::KV(idx) => start_index = idx + 1,
+                IndexResult::Edge(idx) => return idx,
+            }
+        }
     }
 }
