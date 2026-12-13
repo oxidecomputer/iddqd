@@ -4,6 +4,7 @@
 #![cfg(soteria)]
 
 mod bi_hash_map;
+mod btree;
 mod hasher;
 mod id_hash_map;
 mod id_ord_map;
