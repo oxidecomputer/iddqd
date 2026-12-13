@@ -21,12 +21,32 @@ soteria_export_env
 # scripts/soteria-compile and propagated via nextest's NEXTEST_ENV. The fallback
 # below is for direct (non-nextest) runs.
 repo_root="$(cd "$here/.." && pwd)"
-export CARGO_TARGET_DIR="${SOTERIA_TARGET_DIR:-$repo_root/target/soteria}"
+soteria_target_dir="${SOTERIA_TARGET_DIR:-$repo_root/target/soteria}"
 
-# The proofs need iddqd-btree's small nodes, so that their trees have several
-# levels while we're still able to run the proofs in a reasonable amount of
-# time.
-export RUSTC_FLAGS="${RUSTC_FLAGS:+$RUSTC_FLAGS,}--cfg=iddqd_btree_small_nodes"
+# SOTERIA_BTREE_NODES sets the size of iddqd-btree's nodes:
+#
+# * "small" (the default) is for iddqd's proofs, which work on whole trees.
+# * "standard" is for iddqd-btree's own proofs, which only work on a few nodes
+#   at a time. This is the size that we ship.
+#
+# Each size has its own target directory, so that builds aren't shared across
+# sizes.
+case "${SOTERIA_BTREE_NODES:-small}" in
+    small)
+        # The proofs need iddqd-btree's small nodes, so that their trees have
+        # several levels while we're still able to run the proofs in a
+        # reasonable amount of time.
+        export RUSTC_FLAGS="${RUSTC_FLAGS:+$RUSTC_FLAGS,}--cfg=iddqd_btree_small_nodes"
+        export CARGO_TARGET_DIR="$soteria_target_dir/small-nodes"
+        ;;
+    standard)
+        export CARGO_TARGET_DIR="$soteria_target_dir/standard-nodes"
+        ;;
+    *)
+        echo "error: SOTERIA_BTREE_NODES is \"$SOTERIA_BTREE_NODES\", but it must be \"small\" or \"standard\"" >&2
+        exit 1
+        ;;
+esac
 
 # Invoke the binary directly (as of 2026-06-11, the `cargo soteria`
 # cargo-subcommand wrapper seems to pass cargo's `soteria` as a stray
