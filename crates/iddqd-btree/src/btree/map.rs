@@ -1,3 +1,7 @@
+// The unsafe blocks in this file that came from std don't have safety comments
+// yet. Remove this once they do.
+#![expect(clippy::undocumented_unsafe_blocks)]
+
 use super::{
     borrow::DormantMutRef,
     navigate::LazyLeafRange,
@@ -108,14 +112,15 @@ where
 
 impl<K: Clone, V: Clone, A: AllocatorClone> Clone for BTreeMap<K, V, A> {
     fn clone(&self) -> BTreeMap<K, V, A> {
-        fn clone_subtree<'a, K: Clone, V: Clone, A: AllocatorClone>(
+        fn clone_subtree<
+            'a,
+            K: Clone + 'a,
+            V: Clone + 'a,
+            A: AllocatorClone,
+        >(
             node: NodeRef<marker::Immut<'a>, K, V, marker::LeafOrInternal>,
             alloc: A,
-        ) -> BTreeMap<K, V, A>
-        where
-            K: 'a,
-            V: 'a,
-        {
+        ) -> BTreeMap<K, V, A> {
             match node.force() {
                 Leaf(leaf) => {
                     let mut out_tree = BTreeMap {

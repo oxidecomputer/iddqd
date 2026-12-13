@@ -1,3 +1,7 @@
+// The unsafe blocks in this file that came from std don't have safety comments
+// yet. Remove this once they do.
+#![expect(clippy::undocumented_unsafe_blocks)]
+
 use core::{marker::PhantomData, ptr::NonNull};
 
 /// Models a reborrow of some unique reference, when you know that the reborrow

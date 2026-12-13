@@ -36,7 +36,6 @@ impl CrashTestDummy {
     }
 
     /// Returns how many times instances of the dummy have been cloned.
-    #[allow(unused)]
     pub(crate) fn cloned(&self) -> usize {
         self.cloned.load(SeqCst)
     }
@@ -47,7 +46,6 @@ impl CrashTestDummy {
     }
 
     /// Returns how many times instances of the dummy have had their `query` member invoked.
-    #[allow(unused)]
     pub(crate) fn queried(&self) -> usize {
         self.queried.load(SeqCst)
     }
@@ -73,7 +71,6 @@ impl Instance<'_> {
     }
 
     /// Some anonymous query, the result of which is already given.
-    #[allow(unused)]
     pub(crate) fn query<R>(&self, result: R) -> R {
         self.origin.queried.fetch_add(1, SeqCst);
         if self.panic == Panic::InQuery {
@@ -104,7 +101,7 @@ impl Drop for Instance<'_> {
 
 impl PartialOrd for Instance<'_> {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        self.id().partial_cmp(&other.id())
+        Some(self.cmp(other))
     }
 }
 

@@ -2,14 +2,11 @@
 //! search with external comparators.
 
 #![no_std]
-// The vendored code is from std -- we keep std's lint state until later
-// commits fix some of these things.
-#![allow(
-    clippy::all,
-    clippy::undocumented_unsafe_blocks,
-    rustdoc::broken_intra_doc_links,
-    rustdoc::private_intra_doc_links
-)]
+// The handle types in the vendored code are deeply nested by design
+// (`Handle<NodeRef<BorrowType, K, V, NodeType>, HandleType>`), and std writes
+// them out in full. Aliases for them would make the code harder to compare with
+// std's.
+#![expect(clippy::type_complexity)]
 
 #[cfg_attr(test, macro_use)]
 extern crate alloc as real_alloc;
@@ -33,6 +30,11 @@ mod alloc {
 
     // std's AllocatorClone is unstable. This crate only ever uses Global,
     // so the trait is sealed to it.
+    //
+    /// # Safety
+    ///
+    /// A clone of the allocator must behave like the original, i.e., memory
+    /// allocated through one can be grown, shrunk and freed through the other.
     pub(crate) unsafe trait AllocatorClone:
         Allocator + Clone
     {

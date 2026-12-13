@@ -1,3 +1,7 @@
+// The unsafe blocks in this file that came from std don't have safety comments
+// yet. Remove this once they do.
+#![expect(clippy::undocumented_unsafe_blocks)]
+
 // This is an attempt at an implementation following the ideal
 //
 // ```
@@ -168,6 +172,7 @@ type BoxedNode<K, V> = NonNull<LeafNode<K, V>>;
 ///    - When this is `Dying`, the `NodeRef` still acts roughly like `Box<Node>`,
 ///      but has methods to destroy the tree bit by bit, and ordinary methods,
 ///      while not marked as unsafe to call, can invoke UB if called incorrectly.
+///
 ///   Since any `NodeRef` allows navigating through the tree, `BorrowType`
 ///   effectively applies to the entire tree, not just to the node itself.
 /// - `K` and `V`: These are the types of keys and values stored in the nodes.
@@ -508,8 +513,8 @@ impl<'a, K, V, Type> NodeRef<marker::Mut<'a>, K, V, Type> {
     }
 
     /// Offers exclusive access to the leaf portion of a leaf or internal node.
-    fn into_leaf_mut(mut self) -> &'a mut LeafNode<K, V> {
-        let ptr = Self::as_leaf_ptr(&mut self);
+    fn into_leaf_mut(self) -> &'a mut LeafNode<K, V> {
+        let ptr = Self::as_leaf_ptr(&self);
         // SAFETY: we have exclusive access to the entire node.
         unsafe { &mut *ptr }
     }
@@ -608,11 +613,11 @@ impl<'a, K: 'a, V: 'a> NodeRef<marker::Mut<'a>, K, V, marker::Internal> {
 impl<'a, K, V, Type> NodeRef<marker::ValMut<'a>, K, V, Type> {
     /// # Safety
     /// - The node has more than `idx` initialized elements.
-    unsafe fn into_key_val_mut_at(mut self, idx: usize) -> (&'a K, &'a mut V) {
+    unsafe fn into_key_val_mut_at(self, idx: usize) -> (&'a K, &'a mut V) {
         // We only create a reference to the one element we are interested in,
         // to avoid aliasing with outstanding references to other elements,
         // in particular, those returned to the caller in earlier iterations.
-        let leaf = Self::as_leaf_ptr(&mut self);
+        let leaf = Self::as_leaf_ptr(&self);
         // ignore-tidy-undocumented-unsafe
         let keys = unsafe { &raw const (*leaf).keys };
         // ignore-tidy-undocumented-unsafe

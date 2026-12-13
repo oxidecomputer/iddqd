@@ -110,6 +110,12 @@ impl<'a, K, V, A: AllocatorClone> VacantEntry<'a, K, V, A> {
                 value,
                 self.alloc.clone(),
                 |ins| {
+                    // `ins.left` is a handle to the old root, and the lines
+                    // below reach the same node through the map. This `drop`
+                    // moves `ins.left` out so that it can't be used alongside
+                    // that second handle. We retain it for clarity even though
+                    // clippy flags it as a no-op.
+                    #[expect(clippy::drop_non_drop)]
                     drop(ins.left);
                     // SAFETY: Pushing a new root node doesn't invalidate
                     // handles to existing nodes.
