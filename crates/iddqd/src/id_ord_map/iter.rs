@@ -170,5 +170,5 @@ impl<T: IdOrdItem> ExactSizeIterator for IntoIter<T> {
     }
 }
 
-// btree_map::IntoIter is a FusedIterator, so IntoIter is as well.
+// iddqd_btree::IntoIter is a FusedIterator, so IntoIter is as well.
 impl<T: IdOrdItem> FusedIterator for IntoIter<T> {}

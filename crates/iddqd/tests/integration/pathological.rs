@@ -18,7 +18,6 @@ use iddqd_test_base::{
     unwind::catch_panic,
 };
 use std::{
-    cell::RefCell,
     cmp::Ordering,
     hash::{Hash, Hasher},
 };
@@ -195,80 +194,6 @@ fn id_ord_remove_key_drop_panic_leaves_map_valid() {
     let validation =
         map.validate(ValidateCompact::NonCompact, ValidateChaos::No);
     assert!(validation.is_ok(), "{validation:?}");
-}
-
-// Test: `OuterItem::key()` calls into a different `IdOrdMap`, so the inner
-// `find_index` clobbers the `CMP` thread-local that the outer op was relying
-// on. This panics but must not cause UB.
-
-thread_local! {
-    static INNER_MAP: RefCell<IdOrdMap<InnerItem>> =
-        const { RefCell::new(IdOrdMap::new()) };
-    static REENTER: Cell<bool> = const { Cell::new(false) };
-}
-
-#[derive(Debug)]
-struct InnerItem {
-    id: u32,
-}
-
-impl IdOrdItem for InnerItem {
-    type Key<'a> = u32;
-    fn key(&self) -> Self::Key<'_> {
-        self.id
-    }
-    id_upcast!();
-}
-
-#[derive(Debug)]
-struct OuterItem {
-    id: u32,
-}
-
-impl IdOrdItem for OuterItem {
-    type Key<'a> = u32;
-    fn key(&self) -> Self::Key<'_> {
-        if REENTER.with(Cell::get) {
-            INNER_MAP.with(|m| {
-                let _ = m.borrow().get(&self.id);
-            });
-        }
-        self.id
-    }
-    id_upcast!();
-}
-
-#[test]
-fn cross_map_reentry_does_not_cause_ub() {
-    INNER_MAP.with(|m| {
-        let mut m = m.borrow_mut();
-        for i in 0..8 {
-            m.insert_unique(InnerItem { id: i }).unwrap();
-        }
-    });
-
-    let mut outer = IdOrdMap::<OuterItem>::new();
-    for i in 0..8 {
-        outer.insert_unique(OuterItem { id: i }).unwrap();
-    }
-
-    REENTER.with(|r| r.set(true));
-    let _ = catch_panic(|| {
-        for i in 0..16 {
-            let _ = outer.get(&i);
-        }
-        for item in outer.iter_mut() {
-            let _ = item.id;
-        }
-        for i in 100..104 {
-            let _ = outer.insert_unique(OuterItem { id: i });
-        }
-    });
-    REENTER.with(|r| r.set(false));
-
-    // Use `ValidateChaos::Yes` because CMP-clobbering may have left the BTree
-    // in an inconsistent sort order. But there shouldn't be any duplicates.
-    let _ = outer.validate(ValidateCompact::NonCompact, ValidateChaos::Yes);
 }
 
 // Test: The hash/Eq panic fires inside `make_hash`, after the `&mut T` has been
@@ -1180,19 +1105,20 @@ fn lying_ord_remove_must_not_remove_wrong_btree_entry() {
             //
             // `Entry::remove` routes through `remove_by_index(0)`, which
             // calls `prepare_remove(0, &key, lookup)`. That re-enters
-            // `BTreeMap::entry(Index::new(0))` under `insert_cmp`. This
-            // second descent is the dangerous one.
+            // `BTree::entry` under `cmp_with_index(0, ..)`. This second
+            // descent is the dangerous one.
             //
             // Stepping through a comparator without tie breaks (the bug):
             //
-            // 1. At the root, BTreeMap compares search index 0 against
-            //    some stored index, say X. `insert_cmp` lands in the
-            //    `a == index` arm and returns `key.compare(&lookup(X))`.
+            // 1. At the root, the B-tree compares search index 0 against
+            //    some stored index, say X. `cmp_with_index` skips the
+            //    `stored == index` check and compares `key` with
+            //    `lookup(X)`.
             // 2. LIE_ORD=Equal makes that `Ordering::Equal`.
-            // 3. BTreeMap concludes the keys match and reports
+            // 3. The B-tree concludes the keys match and reports
             //    `Occupied(index X)` -- some unrelated index near the
             //    root, never 0.
-            // 4. `entry.remove_entry()` deletes the node for X.
+            // 4. `entry.remove()` deletes the node for X.
             // 5. The tree entry for index 0 is left behind as an orphan,
             //    and a valid live entry for X is now unlinked.
             // 6. Back in `remove_by_index`, `self.items.remove(0)` frees
@@ -1200,15 +1126,17 @@ fn lying_ord_remove_must_not_remove_wrong_btree_entry() {
             //    at a freed slot, and slot X is still occupied but
             //    unreachable through the tree.
             //
-            // The tiebreaker comparator fixes step 1-3. Within `insert_cmp`, we
-            // now say `key.compare(...).then_with(|| index.cmp(&b))`.
+            // The tiebreaker comparator fixes step 1-3. Within
+            // `cmp_with_index`, we now say
+            // `key.compare(...).reverse().then_with(|| stored.cmp(&index))`.
             //
             // * Under LIE_ORD=Equal the primary collapses to Equal, but the
-            //   tiebreaker comparator resolves to `0.cmp(&b)`, which is Less
-            //   for every b != 0.
-            // * As a result, the BTreeMap walks consistently left, reaches
-            //   the leaf holding index 0 (where the top-of-comparator `a == b`
-            //   short-circuit fires), and reports Occupied(0).
+            //   tiebreaker comparator resolves to `stored.cmp(&0)`, which is
+            //   Greater for every stored != 0.
+            // * As a result, the B-tree walks consistently left, reaches
+            //   the leaf holding index 0 (where the top-of-comparator
+            //   `stored == index` short-circuit fires), and reports
+            //   Occupied(0).
             // * If the tree's structure didn't align with index order and the
             //   walk passed index 0 by, the descent would land at Vacant. That
             //   is still okay because `prepare_remove` would then return Missing
@@ -1234,13 +1162,13 @@ fn lying_ord_remove_must_not_remove_wrong_btree_entry() {
     //
     // 1. The orphan tree entry for index 0 is still leftmost in the tree.
     // 2. `prepare_insert(0, ...)` walks under LIE_ORD=Greater. Every
-    //    comparison takes `insert_cmp`'s `a == index` arm and returns
-    //    `Greater`, so the walk heads right.
+    //    comparison in `cmp_with_index` compares `key` with a stored item's
+    //    key and gets `Greater`, so the walk heads right.
     // 3. The walk never visits the leftmost orphan, never sees Equal, and
     //    terminates at Vacant on the right end. A *second* tree node for
     //    index 0 is inserted there.
-    // 4. The B-tree now holds two distinct nodes whose `Index::value()`
-    //    both equal 0. As a result, the index uniqueness invariant is
+    // 4. The B-tree now holds two distinct entries that both hold
+    //    index 0. As a result, the index uniqueness invariant is
     //    violated.
     // 5. `iter_mut` walks the tree in B-tree order and yields a
     //    `RefMut` for slot 0 twice, so that there are two mutable

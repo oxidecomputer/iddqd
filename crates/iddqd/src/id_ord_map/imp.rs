@@ -58,8 +58,9 @@ use equivalent::{Comparable, Equivalent};
 /// ```
 #[derive(Clone)]
 pub struct IdOrdMap<T> {
-    // We don't expose an allocator trait here because it isn't stable with
-    // std's BTreeMap.
+    // We don't expose an allocator type parameter because iddqd-btree's `BTree`
+    // (currently) only supports the global allocator. (We will fix this once we
+    // bump the MSRV to Rust 1.100 and include support for custom allocators.)
     pub(super) items: ItemSet<T, Global>,
     // Invariant: the values (ItemIndex) in these tables are valid indexes into
     // `items`, and are a 1:1 mapping.
@@ -1330,7 +1331,7 @@ impl<T: IdOrdItem> IdOrdMap<T> {
 
         self.tables.key_to_item.retain(|index| {
             // If `f` returned false last time, remove that item from `items`
-            // now, one call later. We do this because of how `BTreeMap::retain`
+            // now, one call later. We do this because of how `BTree::retain`
             // sequences its work:
             //
             // 1. It calls this closure.
@@ -1339,8 +1340,8 @@ impl<T: IdOrdItem> IdOrdMap<T> {
             //
             // If we removed the item from `items` during step 1, then between
             // steps 1 and 2 the tree would hold an index whose slot is vacant.
-            // Only std code runs in that gap today, so nothing can panic
-            // there. But if something ever did, the map would be left with a
+            // Only iddqd-btree code runs in that gap today, so nothing can
+            // panic there. But if something ever did, the map would be left with a
             // stale index in the tree. A later insert could then reuse the
             // vacant slot, and the tree would hold the same index twice,
             // which breaks the `IterMut` invariant.
@@ -1514,16 +1515,14 @@ impl<T: IdOrdItem> IdOrdMap<T> {
         // For panic safety, read the key while self.items still holds the slot,
         // then locate the B-tree entry before mutating self.items.
         //
-        // `BTreeMap::entry` is panic-safe under user-`Ord` panics, since
-        // comparator panics during the internal binary search abort the lookup
-        // without modifying the tree. (This is not a documented guarantee, but
-        // really the only reasonable way to implement a panic-safe B-tree map.)
-        // This means that a panic at this point leaves both items and the
-        // B-tree unmodified. After the entry has been located, `drop(key)` can
-        // run user code, so it must happen before the B-tree or item slot is
-        // mutated.
+        // `BTree::entry` is panic-safe under user-`Ord` panics, since
+        // comparator panics during the search abort the lookup without
+        // modifying the tree. This means that a panic at this point leaves
+        // both items and the B-tree unmodified. After the entry has been
+        // located, `drop(key)` can run user code, so it must happen before the
+        // B-tree or item slot is mutated.
         //
-        // If BTreeMap::entry returns normally but misses due to already-broken
+        // If BTree::entry returns normally but misses due to already-broken
         // tree ordering, the prepared remove falls back to exact-index cleanup
         // before this item slot can be reused.
         let key = self.items.get(remove_index)?.key();
