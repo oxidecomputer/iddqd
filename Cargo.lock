@@ -572,6 +572,9 @@ name = "iddqd-btree"
 version = "0.1.0"
 dependencies = [
  "allocator-api2",
+ "hegeltest",
+ "iddqd-test-base",
+ "trybuild",
 ]
 
 [[package]]

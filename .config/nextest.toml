@@ -3,7 +3,7 @@ setup-scripts = true
 
 [profile.default-miri]
 # proptests are too slow to be run through miri
-default-filter = "not test(proptest) and not binary_id(iddqd::ui)"
+default-filter = "not test(proptest) and not binary_id(iddqd::ui) and not binary_id(iddqd-btree::ui)"
 
 # Profile for running Soteria proofs.
 #

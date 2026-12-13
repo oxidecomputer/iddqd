@@ -17,6 +17,11 @@ workspace = true
 [dependencies]
 allocator-api2.workspace = true
 
+[dev-dependencies]
+hegeltest.workspace = true
+iddqd-test-base.workspace = true
+trybuild.workspace = true
+
 [package.metadata.cargo-sync-rdme.badge.badges]
 license = true
 crates-io = true

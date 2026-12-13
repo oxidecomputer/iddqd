@@ -37,6 +37,9 @@ pub mod btree_map {
     pub use crate::btree::map::*;
 }
 
+pub use btree::map::tree::{
+    BTree, Entry, IntoIter, Iter, IterMut, OccupiedEntry, VacantEntry,
+};
 pub use btree_map::BTreeMap;
 
 // The modules below stand in for the paths std's B-tree uses inside liballoc

@@ -100,7 +100,7 @@ jobs:
       # We don't run UI tests on the MSRV since compiler output varies by
       # version.
       - name: Run tests (excluding UI tests)
-        run: just powerset --partition ${{ matrix.partition }}/10 nextest run -E 'not binary_id(iddqd::ui)'
+        run: just powerset --partition ${{ matrix.partition }}/10 nextest run -E 'not binary_id(iddqd::ui) and not binary_id(iddqd-btree::ui)'
       - name: Doctests
         run: just powerset --partition ${{ matrix.partition }}/10 test --doc
 
