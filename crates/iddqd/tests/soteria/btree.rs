@@ -1,7 +1,8 @@
 //! Soteria proofs for `BTree`.
 //!
-//! Under `cfg(soteria)`, iddqd-btree's nodes have up to 3 elements, not 11, so
-//! we only need a handful of elements to exercise the split/merge/steal paths.
+//! These are built with `--cfg iddqd_btree_small_nodes`, so iddqd-btree's nodes
+//! have up to 3 elements, not 11, and we only need a handful of elements to
+//! exercise the split/merge/steal paths.
 
 use crate::params::nondet_u8_below;
 use core::cmp::Ordering;
