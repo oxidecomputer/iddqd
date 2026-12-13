@@ -535,7 +535,7 @@ dependencies = [
 
 [[package]]
 name = "iddqd"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "allocator-api2",
  "daft",

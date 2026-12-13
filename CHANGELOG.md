@@ -3,6 +3,8 @@
 <!-- next-header -->
 ## Unreleased - ReleaseDate
 
+## [0.5.2] - 2026-12-13
+
 ### Added
 
 - `IdOrdMap::try_reserve`, matching the other maps. Like `IdOrdMap::reserve`, it only reserves capacity for items, since the B-tree index can't reserve capacity ahead of time.
@@ -402,6 +404,7 @@ Thanks to [aatifsyed](https://github.com/aatifsyed) for your first contribution!
 Initial release.
 
 <!-- next-url -->
+[0.5.2]: https://github.com/oxidecomputer/iddqd/releases/tag/iddqd-0.5.2
 [0.5.1]: https://github.com/oxidecomputer/iddqd/releases/tag/iddqd-0.5.1
 [0.5.0]: https://github.com/oxidecomputer/iddqd/releases/tag/iddqd-0.5.0
 [0.4.6]: https://github.com/oxidecomputer/iddqd/releases/tag/iddqd-0.4.6
