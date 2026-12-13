@@ -7,6 +7,10 @@
 
 - `IdOrdMap::try_reserve`, matching the other maps. Like `IdOrdMap::reserve`, it only reserves capacity for items, since the B-tree index can't reserve capacity ahead of time.
 
+### Changed
+
+- MSRV updated to Rust 1.89.
+
 ## [0.5.1] - 2026-12-04
 
 ### Added
