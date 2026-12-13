@@ -7,7 +7,6 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
-foldhash.workspace = true
 iddqd = { workspace = true, features = ["default-hasher", "std"] }
 
 [dev-dependencies]
