@@ -84,6 +84,13 @@ test_module!(id_ord_map {
     overwrite_fail_fast_is_sound,
 });
 
+test_module!(btree {
+    lawful_multilevel_roundtrip,
+    lawful_multilevel_teardown,
+    lawful_symbolic_insert_remove,
+    lawless_sequence_multilevel,
+});
+
 test_module!(bi_hash_map {
     lawful_roundtrip,
     lawless_operation_sequence,

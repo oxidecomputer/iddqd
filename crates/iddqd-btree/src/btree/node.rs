@@ -43,6 +43,15 @@ use core::{
     slice::SliceIndex,
 };
 
+// Under Soteria, nodes have 3 elements, not 11.
+//
+// Why? With symbolic execution we can only verify trees with a handful of
+// elements in a reasonable amount of time. Making the nodes small allows for
+// split/merge/steal paths to be verified. The code is the same for every `B` —
+// only this constant changes.
+#[cfg(soteria)]
+const B: usize = 2;
+#[cfg(not(soteria))]
 const B: usize = 6;
 pub(super) const CAPACITY: usize = 2 * B - 1;
 pub(super) const MIN_LEN_AFTER_SPLIT: usize = B - 1;
