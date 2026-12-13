@@ -593,6 +593,9 @@ dependencies = [
 [[package]]
 name = "iddqd-soteria-runner"
 version = "0.1.0"
+dependencies = [
+ "camino",
+]
 
 [[package]]
 name = "iddqd-test-base"

@@ -13,5 +13,7 @@ pub(super) mod map;
 mod mem;
 mod navigate;
 mod node;
+#[cfg(soteria)]
+mod proofs;
 mod remove;
 mod search;

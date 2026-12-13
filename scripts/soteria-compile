@@ -6,6 +6,12 @@
 # Produces two artifacts in crates/iddqd/:
 #   * crate.llbc.json        -- the library entrypoints (src/proofs.rs)
 #   * test-soteria.llbc.json -- the `soteria` test target (tests/soteria/)
+#
+# Also produces two artifacts in $SOTERIA_TARGET_DIR/, which are the
+# iddqd-btree library entrypoints (src/btree/proofs.rs) at each node size:
+#
+#   * iddqd-btree-small/crate.ullbc
+#   * iddqd-btree-standard/crate.ullbc
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -35,3 +41,20 @@ echo "soteria-compile: building library ULLBC..."
 echo "soteria-compile: building test-target ULLBC..."
 "$wrapper" exec crates/iddqd --test soteria --no-color --ignore-leaks \
     --filter '::id_hash_map::lawful_roundtrip$'
+
+# Have a separate directory for each size. This is because:
+#
+# * Soteria always writes to crate.ullbc in the crate's directory, so the second
+#   build would overwrite the first. We move each one into its directory, which
+#   is where the runner looks for it.
+# * The builds above have already compiled iddqd-btree with small nodes. If we
+#   used the same target directory, Cargo would see that it's up to date, and
+#   crate.ullbc would never be written.
+for nodes in small standard; do
+    echo "soteria-compile: building iddqd-btree library ULLBC ($nodes nodes)..."
+    btree_dir="$SOTERIA_TARGET_DIR/iddqd-btree-$nodes"
+    SOTERIA_TARGET_DIR="$btree_dir" SOTERIA_BTREE_NODES="$nodes" \
+        "$wrapper" exec crates/iddqd-btree --no-color \
+        --filter '::remove_from_root_leaf_at_any_position$'
+    mv crates/iddqd-btree/crate.ullbc "$btree_dir/"
+done

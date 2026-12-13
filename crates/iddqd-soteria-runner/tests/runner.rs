@@ -8,13 +8,79 @@
 //! These tests shell out to the Soteria toolchain, so they are `#[ignore]`d by
 //! default and only run via `just soteria`.
 
-use std::{path::PathBuf, process::Command};
+use camino::Utf8PathBuf;
+use std::process::Command;
 
-fn workspace_root() -> PathBuf {
-    std::env::var_os("NEXTEST_WORKSPACE_ROOT").map(PathBuf::from).expect(
+fn workspace_root() -> Utf8PathBuf {
+    std::env::var("NEXTEST_WORKSPACE_ROOT").map(Utf8PathBuf::from).expect(
         "NEXTEST_WORKSPACE_ROOT should be set by nextest; run the Soteria \
          proofs via `just soteria`",
     )
+}
+
+fn soteria_target_dir() -> Utf8PathBuf {
+    std::env::var("SOTERIA_TARGET_DIR").map(Utf8PathBuf::from).expect(
+        "SOTERIA_TARGET_DIR should be set by scripts/soteria-compile; run the \
+         Soteria proofs via `just soteria`",
+    )
+}
+
+/// A build made by `scripts/soteria-compile` ahead of time.
+#[derive(Clone, Copy)]
+enum Build {
+    /// The proofs in `crates/iddqd/src/proofs.rs`.
+    IddqdLib,
+    /// The proofs in `crates/iddqd/tests/soteria/`.
+    IddqdTests,
+    /// The proofs in `crates/iddqd-btree/src/btree/proofs.rs`, built with nodes
+    /// of this size. They check for leaks.
+    BtreeLib(BtreeNodes),
+}
+
+impl Build {
+    /// Returns the directory that `scripts/soteria-compile` put this build's
+    /// ULLBC in.
+    fn ullbc_dir(self) -> Utf8PathBuf {
+        match self {
+            Self::IddqdLib | Self::IddqdTests => {
+                workspace_root().join("crates/iddqd")
+            }
+            Self::BtreeLib(nodes) => soteria_target_dir()
+                .join(format!("iddqd-btree-{}", nodes.as_str())),
+        }
+    }
+
+    fn btree_nodes(self) -> BtreeNodes {
+        match self {
+            Self::IddqdLib | Self::IddqdTests => BtreeNodes::Small,
+            Self::BtreeLib(nodes) => nodes,
+        }
+    }
+
+    fn args(self) -> &'static [&'static str] {
+        match self {
+            Self::IddqdLib => &["--ignore-leaks"],
+            Self::IddqdTests => &["--test", "soteria", "--ignore-leaks"],
+            Self::BtreeLib(_) => &[],
+        }
+    }
+}
+
+/// The size of iddqd-btree's nodes, as passed to `scripts/soteria-rust` in
+/// `SOTERIA_BTREE_NODES`.
+#[derive(Clone, Copy)]
+enum BtreeNodes {
+    Small,
+    Standard,
+}
+
+impl BtreeNodes {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Small => "small",
+            Self::Standard => "standard",
+        }
+    }
 }
 
 /// Shells out to one Soteria entrypoint, reusing the pre-compiled ULLBC.
@@ -22,13 +88,14 @@ fn workspace_root() -> PathBuf {
 /// `name` is matched as a trailing path (`::name$`); for test-target proofs it
 /// is module-qualified (e.g. `id_hash_map::lawful_roundtrip`) so short names
 /// stay unique across the per-map modules.
-fn run(mode_args: &[&str], name: &str) {
+fn run(build: Build, name: &str) {
     let root = workspace_root();
     let status = Command::new(root.join("scripts/soteria-rust"))
+        .env("SOTERIA_BTREE_NODES", build.btree_nodes().as_str())
         .arg("exec")
-        .arg(root.join("crates/iddqd"))
-        .args(mode_args)
-        .args(["--no-compile", "--ignore-leaks", "--no-color", "--filter"])
+        .arg(build.ullbc_dir())
+        .args(build.args())
+        .args(["--no-compile", "--no-color", "--filter"])
         .arg(format!("::{name}$"))
         .status()
         .expect("spawned scripts/soteria-rust");
@@ -41,8 +108,37 @@ macro_rules! lib_proof {
         #[test]
         #[ignore = "Soteria proof; run via `just soteria`"]
         fn $name() {
-            run(&[], stringify!($name));
+            run(Build::IddqdLib, stringify!($name));
         }
+    };
+}
+
+/// The proofs in `crates/iddqd-btree/src/btree/proofs.rs`.
+///
+/// Each becomes two nextest tests, `btree_node::small::<name>` and
+/// `btree_node::standard::<name>`.
+macro_rules! btree_lib_proofs {
+    ($($name:ident),+ $(,)?) => {
+        mod btree_node {
+            mod small {
+                btree_lib_proofs!(@tests Small { $($name),+ });
+            }
+            mod standard {
+                btree_lib_proofs!(@tests Standard { $($name),+ });
+            }
+        }
+    };
+    (@tests $nodes:ident { $($name:ident),+ }) => {
+        $(
+            #[test]
+            #[ignore = "Soteria proof -- run via `just soteria`"]
+            fn $name() {
+                crate::run(
+                    crate::Build::BtreeLib(crate::BtreeNodes::$nodes),
+                    stringify!($name),
+                );
+            }
+        )+
     };
 }
 
@@ -57,7 +153,7 @@ macro_rules! test_module {
                 #[ignore = "Soteria proof; run via `just soteria`"]
                 fn $name() {
                     super::run(
-                        &["--test", "soteria"],
+                        super::Build::IddqdTests,
                         concat!(stringify!($module), "::", stringify!($name)),
                     );
                 }
@@ -93,6 +189,19 @@ test_module!(btree {
     lawless_range_mut_multilevel,
     lawful_symbolic_range,
 });
+
+// Keep in sync with the `#[soteria::test]` entrypoints in
+// iddqd-btree/src/btree/proofs.rs.
+btree_lib_proofs!(
+    fix_underfull_leaf_of_any_length,
+    fix_underfull_internal_of_any_length,
+    merge_underfull_leaf_at_any_position,
+    insert_into_leaf_at_any_position,
+    insert_split_leaf_at_any_position,
+    remove_from_leaf_at_any_position,
+    remove_from_internal,
+    remove_from_root_leaf_at_any_position,
+);
 
 test_module!(bi_hash_map {
     lawful_roundtrip,

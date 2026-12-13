@@ -27,7 +27,8 @@ soteria_target_dir="${SOTERIA_TARGET_DIR:-$repo_root/target/soteria}"
 #
 # * "small" (the default) is for iddqd's proofs, which work on whole trees.
 # * "standard" is for iddqd-btree's own proofs, which only work on a few nodes
-#   at a time. This is the size that we ship.
+#   at a time. This is the size that we ship. (The standard proofs are also
+#   run with small nodes.)
 #
 # Each size has its own target directory, so that builds aren't shared across
 # sizes.
