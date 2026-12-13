@@ -6,6 +6,14 @@ on:
     tags:
       - "*"
 
+# A release of the whole workspace would push an iddqd tag and an iddqd-btree
+# tag together, and each job publishes every crate in the workspace that isn't
+# on crates.io yet. Running the jobs one at a time stops them from both trying
+# to upload the same crate.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   iddqd-release:
     if: github.repository_owner == 'oxidecomputer' && startsWith(github.ref_name, 'iddqd-0')
@@ -30,6 +38,37 @@ jobs:
         with:
           prefix: iddqd
           changelog: CHANGELOG.md
+          title: $prefix $version
+          branch: main
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - run: just ci-cargo-release
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+
+  iddqd-btree-release:
+    if: github.repository_owner == 'oxidecomputer' && startsWith(github.ref_name, 'iddqd-btree-0')
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      id-token: write     # Required for OIDC token exchange
+      contents: write     # Required for creating releases
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          persist-credentials: false
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: auth
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Install cargo release
+        uses: taiki-e/install-action@5ebac0d9522d786674368e47e92963ba13f2c376 # v2
+        with:
+          tool: cargo-release@0.25.17,just
+      - uses: taiki-e/create-gh-release-action@eba8ea96c86cca8a37f1b56e94b4d13301fba651 # v1
+        with:
+          prefix: iddqd-btree
+          changelog: crates/iddqd-btree/CHANGELOG.md
           title: $prefix $version
           branch: main
         env:
