@@ -1,17 +1,21 @@
-use std::ops::Bound::{Excluded, Included, Unbounded};
-use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering::SeqCst;
-use std::{cmp, iter};
-
 use super::*;
-use crate::boxed::Box;
-use crate::fmt::Debug;
-use crate::rc::Rc;
-use crate::string::{String, ToString};
-use crate::testing::crash_test::{CrashTestDummy, Panic};
-use crate::testing::ord_chaos::{Cyclic3, Governed, Governor, IdBased};
-use crate::testing::rng::DeterministicRng;
+use crate::{
+    boxed::Box,
+    fmt::Debug,
+    rc::Rc,
+    string::{String, ToString},
+    testing::{
+        crash_test::{CrashTestDummy, Panic},
+        ord_chaos::{Cyclic3, Governed, Governor, IdBased},
+        rng::DeterministicRng,
+    },
+};
+use std::{
+    cmp, iter,
+    ops::Bound::{Excluded, Included, Unbounded},
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::atomic::{AtomicUsize, Ordering::SeqCst},
+};
 
 // Minimum number of elements to insert, to guarantee a tree with 2 levels,
 // i.e., a tree who's root is an internal node at height 1, with edges to leaf nodes.
@@ -25,7 +29,10 @@ const MIN_INSERTS_HEIGHT_2: usize = 89;
 
 // Gathers all references from a mutable iterator and makes sure Miri notices if
 // using them is dangerous.
-fn test_all_refs<'a, T: 'a>(dummy: &mut T, iter: impl Iterator<Item = &'a mut T>) {
+fn test_all_refs<'a, T: 'a>(
+    dummy: &mut T,
+    iter: impl Iterator<Item = &'a mut T>,
+) {
     // Gather all those references.
     let mut refs: Vec<&mut T> = iter.collect();
     // Use them all. Twice, to be sure we got all interleavings.
@@ -52,7 +59,11 @@ impl<K, V> BTreeMap<K, V> {
             assert_eq!(self.length, root_node.calc_length());
 
             // Lastly, check the invariant causing the least harm.
-            root_node.assert_min_len(if root_node.height() > 0 { 1 } else { 0 });
+            root_node.assert_min_len(if root_node.height() > 0 {
+                1
+            } else {
+                0
+            });
         } else {
             assert_eq!(self.length, 0);
         }
@@ -112,12 +123,18 @@ impl<K, V> BTreeMap<K, V> {
     {
         let iter = mem::take(self).into_iter();
         if iter.len() != 0 {
-            self.root.insert(Root::new(*self.alloc)).bulk_push(iter, &mut self.length, *self.alloc);
+            self.root.insert(Root::new(*self.alloc)).bulk_push(
+                iter,
+                &mut self.length,
+                *self.alloc,
+            );
         }
     }
 }
 
-impl<'a, K: 'a, V: 'a> NodeRef<marker::Immut<'a>, K, V, marker::LeafOrInternal> {
+impl<'a, K: 'a, V: 'a>
+    NodeRef<marker::Immut<'a>, K, V, marker::LeafOrInternal>
+{
     fn assert_min_len(self, min_len: usize) {
         assert!(self.len() >= min_len, "node len {} < {}", self.len(), min_len);
         if let node::ForceResult::Internal(node) = self.force() {
@@ -173,7 +190,8 @@ fn test_levels() {
 #[should_panic]
 fn test_check_ord_chaos() {
     let gov = Governor::new();
-    let map = BTreeMap::from([(Governed(1, &gov), ()), (Governed(2, &gov), ())]);
+    let map =
+        BTreeMap::from([(Governed(1, &gov), ()), (Governed(2, &gov), ())]);
     gov.flip();
     map.check();
 }
@@ -182,7 +200,8 @@ fn test_check_ord_chaos() {
 #[test]
 fn test_check_invariants_ord_chaos() {
     let gov = Governor::new();
-    let map = BTreeMap::from([(Governed(1, &gov), ()), (Governed(2, &gov), ())]);
+    let map =
+        BTreeMap::from([(Governed(1, &gov), ()), (Governed(2, &gov), ())]);
     gov.flip();
     map.check_invariants();
 }
@@ -377,7 +396,8 @@ where
     <T as TryFrom<usize>>::Error: Debug,
 {
     let zero = T::try_from(0).unwrap();
-    let mut map = BTreeMap::from_iter((0..size).map(|i| (T::try_from(i).unwrap(), zero)));
+    let mut map =
+        BTreeMap::from_iter((0..size).map(|i| (T::try_from(i).unwrap(), zero)));
 
     // Forward and backward iteration sees enough pairs (also tested elsewhere)
     assert_eq!(map.iter_mut().count(), size);
@@ -482,7 +502,8 @@ fn test_iter_entering_root_twice() {
 
 #[test]
 fn test_iter_descending_to_same_node_twice() {
-    let mut map = BTreeMap::from_iter((0..MIN_INSERTS_HEIGHT_1).map(|i| (i, i)));
+    let mut map =
+        BTreeMap::from_iter((0..MIN_INSERTS_HEIGHT_1).map(|i| (i, i)));
     let mut it = map.iter_mut();
     // Descend into first child.
     let front = it.next().unwrap();
@@ -512,7 +533,10 @@ fn test_iter_mixed() {
             assert_eq!(iter.next_back().unwrap(), (size - i - 1, size - i - 1));
         }
         for i in size / 4..size * 3 / 4 {
-            assert_eq!(iter.size_hint(), (size * 3 / 4 - i, Some(size * 3 / 4 - i)));
+            assert_eq!(
+                iter.size_hint(),
+                (size * 3 / 4 - i, Some(size * 3 / 4 - i))
+            );
             assert_eq!(iter.next().unwrap(), (i, i));
         }
         assert_eq!(iter.size_hint(), (0, Some(0)));
@@ -559,7 +583,10 @@ fn test_iter_min_max() {
     a.check();
 }
 
-fn range_keys(map: &BTreeMap<i32, i32>, range: impl RangeBounds<i32>) -> Vec<i32> {
+fn range_keys(
+    map: &BTreeMap<i32, i32>,
+    range: impl RangeBounds<i32>,
+) -> Vec<i32> {
     Vec::from_iter(map.range(range).map(|(&k, &v)| {
         assert_eq!(k, v);
         k
@@ -605,8 +632,14 @@ fn test_range_small() {
     assert_eq!(range_keys(&map, (Included(1), Included(1))), first);
     assert_eq!(range_keys(&map, (Unbounded, Excluded(2))), first);
     assert_eq!(range_keys(&map, (Unbounded, Included(1))), first);
-    assert_eq!(range_keys(&map, (Excluded(size - 1), Excluded(size + 1))), last);
-    assert_eq!(range_keys(&map, (Excluded(size - 1), Included(size + 1))), last);
+    assert_eq!(
+        range_keys(&map, (Excluded(size - 1), Excluded(size + 1))),
+        last
+    );
+    assert_eq!(
+        range_keys(&map, (Excluded(size - 1), Included(size + 1))),
+        last
+    );
     assert_eq!(range_keys(&map, (Excluded(size - 1), Included(size))), last);
     assert_eq!(range_keys(&map, (Excluded(size - 1), Unbounded)), last);
     assert_eq!(range_keys(&map, (Included(size), Excluded(size + 1))), last);
@@ -616,8 +649,14 @@ fn test_range_small() {
     assert_eq!(range_keys(&map, (Excluded(size), Excluded(size + 1))), vec![]);
     assert_eq!(range_keys(&map, (Excluded(size), Included(size))), vec![]);
     assert_eq!(range_keys(&map, (Excluded(size), Unbounded)), vec![]);
-    assert_eq!(range_keys(&map, (Included(size + 1), Excluded(size + 1))), vec![]);
-    assert_eq!(range_keys(&map, (Included(size + 1), Included(size + 1))), vec![]);
+    assert_eq!(
+        range_keys(&map, (Included(size + 1), Excluded(size + 1))),
+        vec![]
+    );
+    assert_eq!(
+        range_keys(&map, (Included(size + 1), Included(size + 1))),
+        vec![]
+    );
     assert_eq!(range_keys(&map, (Included(size + 1), Unbounded)), vec![]);
 
     assert_eq!(range_keys(&map, ..3), vec![1, 2]);
@@ -629,18 +668,43 @@ fn test_range_small() {
 fn test_range_height_1() {
     // Tests tree with a root and 2 leaves. We test around the middle of the
     // keys because one of those is the single key in the root node.
-    let map = BTreeMap::from_iter((0..MIN_INSERTS_HEIGHT_1 as i32).map(|i| (i, i)));
+    let map =
+        BTreeMap::from_iter((0..MIN_INSERTS_HEIGHT_1 as i32).map(|i| (i, i)));
     let middle = MIN_INSERTS_HEIGHT_1 as i32 / 2;
     for root in middle - 2..=middle + 2 {
-        assert_eq!(range_keys(&map, (Excluded(root), Excluded(root + 1))), vec![]);
-        assert_eq!(range_keys(&map, (Excluded(root), Included(root + 1))), vec![root + 1]);
-        assert_eq!(range_keys(&map, (Included(root), Excluded(root + 1))), vec![root]);
-        assert_eq!(range_keys(&map, (Included(root), Included(root + 1))), vec![root, root + 1]);
+        assert_eq!(
+            range_keys(&map, (Excluded(root), Excluded(root + 1))),
+            vec![]
+        );
+        assert_eq!(
+            range_keys(&map, (Excluded(root), Included(root + 1))),
+            vec![root + 1]
+        );
+        assert_eq!(
+            range_keys(&map, (Included(root), Excluded(root + 1))),
+            vec![root]
+        );
+        assert_eq!(
+            range_keys(&map, (Included(root), Included(root + 1))),
+            vec![root, root + 1]
+        );
 
-        assert_eq!(range_keys(&map, (Excluded(root - 1), Excluded(root))), vec![]);
-        assert_eq!(range_keys(&map, (Included(root - 1), Excluded(root))), vec![root - 1]);
-        assert_eq!(range_keys(&map, (Excluded(root - 1), Included(root))), vec![root]);
-        assert_eq!(range_keys(&map, (Included(root - 1), Included(root))), vec![root - 1, root]);
+        assert_eq!(
+            range_keys(&map, (Excluded(root - 1), Excluded(root))),
+            vec![]
+        );
+        assert_eq!(
+            range_keys(&map, (Included(root - 1), Excluded(root))),
+            vec![root - 1]
+        );
+        assert_eq!(
+            range_keys(&map, (Excluded(root - 1), Included(root))),
+            vec![root]
+        );
+        assert_eq!(
+            range_keys(&map, (Included(root - 1), Included(root))),
+            vec![root - 1, root]
+        );
     }
 }
 
@@ -683,8 +747,14 @@ fn test_range_large() {
     assert_eq!(range_keys(&map, (Included(1), Included(1))), first);
     assert_eq!(range_keys(&map, (Unbounded, Excluded(2))), first);
     assert_eq!(range_keys(&map, (Unbounded, Included(1))), first);
-    assert_eq!(range_keys(&map, (Excluded(size - 1), Excluded(size + 1))), last);
-    assert_eq!(range_keys(&map, (Excluded(size - 1), Included(size + 1))), last);
+    assert_eq!(
+        range_keys(&map, (Excluded(size - 1), Excluded(size + 1))),
+        last
+    );
+    assert_eq!(
+        range_keys(&map, (Excluded(size - 1), Included(size + 1))),
+        last
+    );
     assert_eq!(range_keys(&map, (Excluded(size - 1), Included(size))), last);
     assert_eq!(range_keys(&map, (Excluded(size - 1), Unbounded)), last);
     assert_eq!(range_keys(&map, (Included(size), Excluded(size + 1))), last);
@@ -694,8 +764,14 @@ fn test_range_large() {
     assert_eq!(range_keys(&map, (Excluded(size), Excluded(size + 1))), vec![]);
     assert_eq!(range_keys(&map, (Excluded(size), Included(size))), vec![]);
     assert_eq!(range_keys(&map, (Excluded(size), Unbounded)), vec![]);
-    assert_eq!(range_keys(&map, (Included(size + 1), Excluded(size + 1))), vec![]);
-    assert_eq!(range_keys(&map, (Included(size + 1), Included(size + 1))), vec![]);
+    assert_eq!(
+        range_keys(&map, (Included(size + 1), Excluded(size + 1))),
+        vec![]
+    );
+    assert_eq!(
+        range_keys(&map, (Included(size + 1), Included(size + 1))),
+        vec![]
+    );
     assert_eq!(range_keys(&map, (Included(size + 1), Unbounded)), vec![]);
 
     fn check<'a, L, R>(lhs: L, rhs: R)
@@ -808,7 +884,9 @@ fn test_range_finding_ill_order_in_range_ord() {
         }
     }
 
-    let map = BTreeMap::from_iter((0..12).map(|i| (CompositeKey(i, EvilTwin(i)), ())));
+    let map = BTreeMap::from_iter(
+        (0..12).map(|i| (CompositeKey(i, EvilTwin(i)), ())),
+    );
     let _ = map.range(EvilTwin(5)..=EvilTwin(7));
 }
 
@@ -818,7 +896,12 @@ fn test_range_1000() {
     let size = if cfg!(miri) { MIN_INSERTS_HEIGHT_2 as u32 } else { 1000 };
     let map = BTreeMap::from_iter((0..size).map(|i| (i, i)));
 
-    fn test(map: &BTreeMap<u32, u32>, size: u32, min: Bound<&u32>, max: Bound<&u32>) {
+    fn test(
+        map: &BTreeMap<u32, u32>,
+        size: u32,
+        min: Bound<&u32>,
+        max: Bound<&u32>,
+    ) {
         let mut kvs = map.range((min, max)).map(|(&k, &v)| (k, v));
         let mut pairs = (0..size).map(|i| (i, i));
 
@@ -859,7 +942,8 @@ fn test_range() {
 
     for i in (0..size).step_by(step) {
         for j in (i..size).step_by(step) {
-            let mut kvs = map.range((Included(&i), Included(&j))).map(|(&k, &v)| (k, v));
+            let mut kvs =
+                map.range((Included(&i), Included(&j))).map(|(&k, &v)| (k, v));
             let mut pairs = (i..=j).map(|i| (i, i));
 
             for (kv, pair) in kvs.by_ref().zip(pairs.by_ref()) {
@@ -880,7 +964,9 @@ fn test_range_mut() {
 
     for i in (0..size).step_by(step) {
         for j in (i..size).step_by(step) {
-            let mut kvs = map.range_mut((Included(&i), Included(&j))).map(|(&k, &mut v)| (k, v));
+            let mut kvs = map
+                .range_mut((Included(&i), Included(&j)))
+                .map(|(&k, &mut v)| (k, v));
             let mut pairs = (i..=j).map(|i| (i, i));
 
             for (kv, pair) in kvs.by_ref().zip(pairs.by_ref()) {
@@ -904,7 +990,9 @@ fn test_range_panic_1() {
     let _invalid_range = map.range((Included(&8), Included(&3)));
 }
 
-#[should_panic(expected = "range start and end are equal and excluded in BTreeMap")]
+#[should_panic(
+    expected = "range start and end are equal and excluded in BTreeMap"
+)]
 #[test]
 fn test_range_panic_2() {
     let mut map = BTreeMap::new();
@@ -915,7 +1003,9 @@ fn test_range_panic_2() {
     let _invalid_range = map.range((Excluded(&5), Excluded(&5)));
 }
 
-#[should_panic(expected = "range start and end are equal and excluded in BTreeMap")]
+#[should_panic(
+    expected = "range start and end are equal and excluded in BTreeMap"
+)]
 #[test]
 fn test_range_panic_3() {
     let mut map: BTreeMap<i32, ()> = BTreeMap::new();
@@ -943,7 +1033,8 @@ mod test_extract_if {
     #[test]
     fn empty() {
         let mut map: BTreeMap<i32, i32> = BTreeMap::new();
-        map.extract_if(.., |_, _| unreachable!("there's nothing to decide on")).for_each(drop);
+        map.extract_if(.., |_, _| unreachable!("there's nothing to decide on"))
+            .for_each(drop);
         assert_eq!(map.height(), None);
         map.check();
     }
@@ -974,7 +1065,10 @@ mod test_extract_if {
         for x in 0..3 {
             for y in 0..3 {
                 let mut map = map.clone();
-                assert!(map.extract_if(x..y, |_, _| true).eq((x..y).map(|i| (i, i))));
+                assert!(
+                    map.extract_if(x..y, |_, _| true)
+                        .eq((x..y).map(|i| (i, i)))
+                );
                 for i in 0..3 {
                     assert_ne!(map.contains_key(&i), (x..y).contains(&i));
                 }
@@ -983,7 +1077,10 @@ mod test_extract_if {
         for x in 0..3 {
             for y in 0..2 {
                 let mut map = map.clone();
-                assert!(map.extract_if(x..=y, |_, _| true).eq((x..=y).map(|i| (i, i))));
+                assert!(
+                    map.extract_if(x..=y, |_, _| true)
+                        .eq((x..=y).map(|i| (i, i)))
+                );
                 for i in 0..3 {
                     assert_ne!(map.contains_key(&i), (x..=y).contains(&i));
                 }
@@ -1175,7 +1272,10 @@ mod test_extract_if {
     }
 
     #[test]
-    #[cfg_attr(not(panic = "unwind"), ignore = "test requires unwinding support")]
+    #[cfg_attr(
+        not(panic = "unwind"),
+        ignore = "test requires unwinding support"
+    )]
     fn drop_panic_leak() {
         let a = CrashTestDummy::new(0);
         let b = CrashTestDummy::new(1);
@@ -1185,8 +1285,10 @@ mod test_extract_if {
         map.insert(b.spawn(Panic::InDrop), ());
         map.insert(c.spawn(Panic::Never), ());
 
-        catch_unwind(move || map.extract_if(.., |dummy, _| dummy.query(true)).for_each(drop))
-            .unwrap_err();
+        catch_unwind(move || {
+            map.extract_if(.., |dummy, _| dummy.query(true)).for_each(drop)
+        })
+        .unwrap_err();
 
         assert_eq!(a.queried(), 1);
         assert_eq!(b.queried(), 1);
@@ -1197,7 +1299,10 @@ mod test_extract_if {
     }
 
     #[test]
-    #[cfg_attr(not(panic = "unwind"), ignore = "test requires unwinding support")]
+    #[cfg_attr(
+        not(panic = "unwind"),
+        ignore = "test requires unwinding support"
+    )]
     fn pred_panic_leak() {
         let a = CrashTestDummy::new(0);
         let b = CrashTestDummy::new(1);
@@ -1226,7 +1331,10 @@ mod test_extract_if {
 
     // Same as above, but attempt to use the iterator again after the panic in the predicate
     #[test]
-    #[cfg_attr(not(panic = "unwind"), ignore = "test requires unwinding support")]
+    #[cfg_attr(
+        not(panic = "unwind"),
+        ignore = "test requires unwinding support"
+    )]
     fn pred_panic_reuse() {
         let a = CrashTestDummy::new(0);
         let b = CrashTestDummy::new(1);
@@ -1238,7 +1346,8 @@ mod test_extract_if {
 
         {
             let mut it = map.extract_if(.., |dummy, _| dummy.query(true));
-            catch_unwind(AssertUnwindSafe(|| while it.next().is_some() {})).unwrap_err();
+            catch_unwind(AssertUnwindSafe(|| while it.next().is_some() {}))
+                .unwrap_err();
             // Iterator behavior after a panic is explicitly unspecified,
             // so this is just the current implementation:
             let result = catch_unwind(AssertUnwindSafe(|| it.next()));
@@ -1275,7 +1384,11 @@ fn test_borrow() {
 
     {
         let mut map = BTreeMap::new();
-        map.insert(real_alloc::boxed::Box::new([0, 1]) as real_alloc::boxed::Box<[i32]>, 1);
+        map.insert(
+            real_alloc::boxed::Box::new([0, 1])
+                as real_alloc::boxed::Box<[i32]>,
+            1,
+        );
         assert_eq!(map[&[0, 1][..]], 1);
     }
 
@@ -1463,7 +1576,8 @@ fn test_bad_zst() {
 #[test]
 fn test_clear() {
     let mut map = BTreeMap::new();
-    for &len in &[MIN_INSERTS_HEIGHT_1, MIN_INSERTS_HEIGHT_2, 0, node::CAPACITY] {
+    for &len in &[MIN_INSERTS_HEIGHT_1, MIN_INSERTS_HEIGHT_2, 0, node::CAPACITY]
+    {
         for i in 0..len {
             map.insert(i, ());
         }
@@ -1545,23 +1659,49 @@ fn test_clone() {
 
 fn test_clone_panic_leak(size: usize) {
     for i in 0..size {
-        let dummies = Vec::from_iter((0..size).map(|id| CrashTestDummy::new(id)));
+        let dummies =
+            Vec::from_iter((0..size).map(|id| CrashTestDummy::new(id)));
         let map = BTreeMap::from_iter(dummies.iter().map(|dummy| {
-            let panic = if dummy.id == i { Panic::InClone } else { Panic::Never };
+            let panic =
+                if dummy.id == i { Panic::InClone } else { Panic::Never };
             (dummy.spawn(panic), ())
         }));
 
         catch_unwind(|| map.clone()).unwrap_err();
         for d in &dummies {
-            assert_eq!(d.cloned(), if d.id <= i { 1 } else { 0 }, "id={}/{}", d.id, i);
-            assert_eq!(d.dropped(), if d.id < i { 1 } else { 0 }, "id={}/{}", d.id, i);
+            assert_eq!(
+                d.cloned(),
+                if d.id <= i { 1 } else { 0 },
+                "id={}/{}",
+                d.id,
+                i
+            );
+            assert_eq!(
+                d.dropped(),
+                if d.id < i { 1 } else { 0 },
+                "id={}/{}",
+                d.id,
+                i
+            );
         }
         assert_eq!(map.len(), size);
 
         drop(map);
         for d in &dummies {
-            assert_eq!(d.cloned(), if d.id <= i { 1 } else { 0 }, "id={}/{}", d.id, i);
-            assert_eq!(d.dropped(), if d.id < i { 2 } else { 1 }, "id={}/{}", d.id, i);
+            assert_eq!(
+                d.cloned(),
+                if d.id <= i { 1 } else { 0 },
+                "id={}/{}",
+                d.id,
+                i
+            );
+            assert_eq!(
+                d.dropped(),
+                if d.id < i { 2 } else { 1 },
+                "id={}/{}",
+                d.id,
+                i
+            );
         }
     }
 }
@@ -1612,52 +1752,80 @@ fn assert_covariance() {
         v
     }
 
-    fn iter_key<'a, 'new>(v: Iter<'a, &'static str, ()>) -> Iter<'a, &'new str, ()> {
+    fn iter_key<'a, 'new>(
+        v: Iter<'a, &'static str, ()>,
+    ) -> Iter<'a, &'new str, ()> {
         v
     }
-    fn iter_val<'a, 'new>(v: Iter<'a, (), &'static str>) -> Iter<'a, (), &'new str> {
-        v
-    }
-
-    fn into_iter_key<'new>(v: IntoIter<&'static str, ()>) -> IntoIter<&'new str, ()> {
-        v
-    }
-    fn into_iter_val<'new>(v: IntoIter<(), &'static str>) -> IntoIter<(), &'new str> {
+    fn iter_val<'a, 'new>(
+        v: Iter<'a, (), &'static str>,
+    ) -> Iter<'a, (), &'new str> {
         v
     }
 
-    fn into_keys_key<'new>(v: IntoKeys<&'static str, ()>) -> IntoKeys<&'new str, ()> {
+    fn into_iter_key<'new>(
+        v: IntoIter<&'static str, ()>,
+    ) -> IntoIter<&'new str, ()> {
         v
     }
-    fn into_keys_val<'new>(v: IntoKeys<(), &'static str>) -> IntoKeys<(), &'new str> {
-        v
-    }
-
-    fn into_values_key<'new>(v: IntoValues<&'static str, ()>) -> IntoValues<&'new str, ()> {
-        v
-    }
-    fn into_values_val<'new>(v: IntoValues<(), &'static str>) -> IntoValues<(), &'new str> {
+    fn into_iter_val<'new>(
+        v: IntoIter<(), &'static str>,
+    ) -> IntoIter<(), &'new str> {
         v
     }
 
-    fn range_key<'a, 'new>(v: Range<'a, &'static str, ()>) -> Range<'a, &'new str, ()> {
+    fn into_keys_key<'new>(
+        v: IntoKeys<&'static str, ()>,
+    ) -> IntoKeys<&'new str, ()> {
         v
     }
-    fn range_val<'a, 'new>(v: Range<'a, (), &'static str>) -> Range<'a, (), &'new str> {
-        v
-    }
-
-    fn keys_key<'a, 'new>(v: Keys<'a, &'static str, ()>) -> Keys<'a, &'new str, ()> {
-        v
-    }
-    fn keys_val<'a, 'new>(v: Keys<'a, (), &'static str>) -> Keys<'a, (), &'new str> {
+    fn into_keys_val<'new>(
+        v: IntoKeys<(), &'static str>,
+    ) -> IntoKeys<(), &'new str> {
         v
     }
 
-    fn values_key<'a, 'new>(v: Values<'a, &'static str, ()>) -> Values<'a, &'new str, ()> {
+    fn into_values_key<'new>(
+        v: IntoValues<&'static str, ()>,
+    ) -> IntoValues<&'new str, ()> {
         v
     }
-    fn values_val<'a, 'new>(v: Values<'a, (), &'static str>) -> Values<'a, (), &'new str> {
+    fn into_values_val<'new>(
+        v: IntoValues<(), &'static str>,
+    ) -> IntoValues<(), &'new str> {
+        v
+    }
+
+    fn range_key<'a, 'new>(
+        v: Range<'a, &'static str, ()>,
+    ) -> Range<'a, &'new str, ()> {
+        v
+    }
+    fn range_val<'a, 'new>(
+        v: Range<'a, (), &'static str>,
+    ) -> Range<'a, (), &'new str> {
+        v
+    }
+
+    fn keys_key<'a, 'new>(
+        v: Keys<'a, &'static str, ()>,
+    ) -> Keys<'a, &'new str, ()> {
+        v
+    }
+    fn keys_val<'a, 'new>(
+        v: Keys<'a, (), &'static str>,
+    ) -> Keys<'a, (), &'new str> {
+        v
+    }
+
+    fn values_key<'a, 'new>(
+        v: Values<'a, &'static str, ()>,
+    ) -> Values<'a, &'new str, ()> {
+        v
+    }
+    fn values_val<'a, 'new>(
+        v: Values<'a, (), &'static str>,
+    ) -> Values<'a, (), &'new str> {
         v
     }
 }
@@ -1712,18 +1880,24 @@ fn assert_sync() {
         v.range_mut(..)
     }
 
-    fn entry<T: Sync + Ord + Default>(v: &mut BTreeMap<T, T>) -> impl Sync + '_ {
+    fn entry<T: Sync + Ord + Default>(
+        v: &mut BTreeMap<T, T>,
+    ) -> impl Sync + '_ {
         v.entry(Default::default())
     }
 
-    fn occupied_entry<T: Sync + Ord + Default>(v: &mut BTreeMap<T, T>) -> impl Sync + '_ {
+    fn occupied_entry<T: Sync + Ord + Default>(
+        v: &mut BTreeMap<T, T>,
+    ) -> impl Sync + '_ {
         match v.entry(Default::default()) {
             Occupied(entry) => entry,
             _ => unreachable!(),
         }
     }
 
-    fn vacant_entry<T: Sync + Ord + Default>(v: &mut BTreeMap<T, T>) -> impl Sync + '_ {
+    fn vacant_entry<T: Sync + Ord + Default>(
+        v: &mut BTreeMap<T, T>,
+    ) -> impl Sync + '_ {
         match v.entry(Default::default()) {
             Vacant(entry) => entry,
             _ => unreachable!(),
@@ -1781,18 +1955,24 @@ fn assert_send() {
         v.range_mut(..)
     }
 
-    fn entry<T: Send + Ord + Default>(v: &mut BTreeMap<T, T>) -> impl Send + '_ {
+    fn entry<T: Send + Ord + Default>(
+        v: &mut BTreeMap<T, T>,
+    ) -> impl Send + '_ {
         v.entry(Default::default())
     }
 
-    fn occupied_entry<T: Send + Ord + Default>(v: &mut BTreeMap<T, T>) -> impl Send + '_ {
+    fn occupied_entry<T: Send + Ord + Default>(
+        v: &mut BTreeMap<T, T>,
+    ) -> impl Send + '_ {
         match v.entry(Default::default()) {
             Occupied(entry) => entry,
             _ => unreachable!(),
         }
     }
 
-    fn vacant_entry<T: Send + Ord + Default>(v: &mut BTreeMap<T, T>) -> impl Send + '_ {
+    fn vacant_entry<T: Send + Ord + Default>(
+        v: &mut BTreeMap<T, T>,
+    ) -> impl Send + '_ {
         match v.entry(Default::default()) {
             Vacant(entry) => entry,
             _ => unreachable!(),
@@ -2048,8 +2228,14 @@ fn test_insert_into_full_height_1() {
         map.compact();
         let root_node = map.root.as_ref().unwrap().reborrow();
         assert_eq!(root_node.len(), 1);
-        assert_eq!(root_node.first_leaf_edge().into_node().len(), node::CAPACITY);
-        assert_eq!(root_node.last_leaf_edge().into_node().len(), node::CAPACITY);
+        assert_eq!(
+            root_node.first_leaf_edge().into_node().len(),
+            node::CAPACITY
+        );
+        assert_eq!(
+            root_node.last_leaf_edge().into_node().len(),
+            node::CAPACITY
+        );
 
         assert!(map.insert(pos * 2, ()).is_none());
         map.check();
@@ -2531,7 +2717,8 @@ fn test_into_iter_drop_leak_height_1() {
     for panic_point in vec![0, 1, size - 2, size - 1] {
         let dummies = Vec::from_iter((0..size).map(|i| CrashTestDummy::new(i)));
         let map = BTreeMap::from_iter((0..size).map(|i| {
-            let panic = if i == panic_point { Panic::InDrop } else { Panic::Never };
+            let panic =
+                if i == panic_point { Panic::InDrop } else { Panic::Never };
             (dummies[i].spawn(Panic::Never), dummies[i].spawn(panic))
         }));
         catch_unwind(move || drop(map.into_iter())).unwrap_err();
@@ -2656,7 +2843,8 @@ fn test_cursor_mut() {
 #[test]
 fn test_cursor_mut_key() {
     let mut map = BTreeMap::from([(1, 'a'), (3, 'c'), (5, 'e')]);
-    let mut cur = unsafe { map.lower_bound_mut(Bound::Excluded(&3)).with_mutable_key() };
+    let mut cur =
+        unsafe { map.lower_bound_mut(Bound::Excluded(&3)).with_mutable_key() };
     assert_eq!(cur.peek_next(), Some((&mut 5, &mut 'e')));
     assert_eq!(cur.peek_prev(), Some((&mut 3, &mut 'c')));
 
@@ -2675,7 +2863,8 @@ fn test_cursor_mut_key() {
     assert_eq!(cur.remove_next(), None);
     assert_eq!(map, BTreeMap::from([(1, 'a'), (3, 'c'), (4, 'd')]));
 
-    let mut cur = unsafe { map.upper_bound_mut(Bound::Included(&5)).with_mutable_key() };
+    let mut cur =
+        unsafe { map.upper_bound_mut(Bound::Included(&5)).with_mutable_key() };
     assert_eq!(cur.peek_next(), None);
     assert_eq!(cur.prev(), Some((&mut 4, &mut 'd')));
     assert_eq!(cur.peek_next(), Some((&mut 4, &mut 'd')));
@@ -2775,8 +2964,14 @@ fn test_id_based_insert() {
     let mut lhs = BTreeMap::new();
     let mut rhs = BTreeMap::new();
 
-    lhs.insert(IdBased { id: 0, name: "lhs_k".to_string() }, "lhs_v".to_string());
-    rhs.insert(IdBased { id: 0, name: "rhs_k".to_string() }, "rhs_v".to_string());
+    lhs.insert(
+        IdBased { id: 0, name: "lhs_k".to_string() },
+        "lhs_v".to_string(),
+    );
+    rhs.insert(
+        IdBased { id: 0, name: "rhs_k".to_string() },
+        "rhs_v".to_string(),
+    );
 
     for (k, v) in rhs.into_iter() {
         lhs.insert(k, v);
@@ -2790,8 +2985,14 @@ fn test_id_based_append() {
     let mut lhs = BTreeMap::new();
     let mut rhs = BTreeMap::new();
 
-    lhs.insert(IdBased { id: 0, name: "lhs_k".to_string() }, "lhs_v".to_string());
-    rhs.insert(IdBased { id: 0, name: "rhs_k".to_string() }, "rhs_v".to_string());
+    lhs.insert(
+        IdBased { id: 0, name: "lhs_k".to_string() },
+        "lhs_v".to_string(),
+    );
+    rhs.insert(
+        IdBased { id: 0, name: "rhs_k".to_string() },
+        "rhs_v".to_string(),
+    );
 
     lhs.append(&mut rhs);
 
