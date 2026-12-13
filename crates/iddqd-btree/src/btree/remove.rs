@@ -1,3 +1,7 @@
+// The unsafe blocks in this file that came from std don't have safety comments
+// yet. Remove this once they do.
+#![expect(clippy::undocumented_unsafe_blocks)]
+
 use super::{
     map::MIN_LEN,
     node::{ForceResult::*, Handle, LeftOrRight::*, NodeRef, marker},
@@ -94,14 +98,12 @@ impl<'a, K: 'a, V: 'a>
             // link to the parent inside the leaf.
             if let Ok(parent) =
                 unsafe { pos.reborrow_mut() }.into_node().ascend()
-            {
-                if !parent
+                && !parent
                     .into_node()
                     .forget_type()
                     .fix_node_and_affected_ancestors(alloc)
-                {
-                    handle_emptied_internal_root();
-                }
+            {
+                handle_emptied_internal_root();
             }
         }
         (old_kv, pos)

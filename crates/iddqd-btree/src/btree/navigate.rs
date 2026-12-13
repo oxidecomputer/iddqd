@@ -1,3 +1,7 @@
+// The unsafe blocks in this file that came from std don't have safety comments
+// yet. Remove this once they do.
+#![expect(clippy::undocumented_unsafe_blocks)]
+
 use super::node::{ForceResult::*, Handle, NodeRef, marker};
 use crate::alloc::AllocatorClone;
 use core::{hint, ptr};
@@ -216,10 +220,10 @@ impl<BorrowType: marker::BorrowType, K, V>
         loop {
             edge = match edge.right_kv() {
                 Ok(kv) => return Ok(kv),
-                Err(last_edge) => match last_edge.into_node().ascend() {
-                    Ok(parent_edge) => parent_edge.forget_node_type(),
-                    Err(root) => return Err(root),
-                },
+                Err(last_edge) => {
+                    let parent_edge = last_edge.into_node().ascend()?;
+                    parent_edge.forget_node_type()
+                }
             }
         }
     }
@@ -237,10 +241,10 @@ impl<BorrowType: marker::BorrowType, K, V>
         loop {
             edge = match edge.left_kv() {
                 Ok(kv) => return Ok(kv),
-                Err(last_edge) => match last_edge.into_node().ascend() {
-                    Ok(parent_edge) => parent_edge.forget_node_type(),
-                    Err(root) => return Err(root),
-                },
+                Err(last_edge) => {
+                    let parent_edge = last_edge.into_node().ascend()?;
+                    parent_edge.forget_node_type()
+                }
             }
         }
     }
@@ -282,13 +286,13 @@ impl<K, V> Handle<NodeRef<marker::Dying, K, V, marker::Leaf>, marker::Edge> {
                 }
                 Err(last_edge) => {
                     // ignore-tidy-undocumented-unsafe
-                    match unsafe {
-                        last_edge
-                            .into_node()
-                            .deallocate_and_ascend(alloc.clone())
-                    } {
-                        Some(parent_edge) => parent_edge.forget_node_type(),
-                        None => return None,
+                    {
+                        let parent_edge = unsafe {
+                            last_edge
+                                .into_node()
+                                .deallocate_and_ascend(alloc.clone())
+                        }?;
+                        parent_edge.forget_node_type()
                     }
                 }
             }
@@ -330,13 +334,13 @@ impl<K, V> Handle<NodeRef<marker::Dying, K, V, marker::Leaf>, marker::Edge> {
                 }
                 Err(last_edge) => {
                     // ignore-tidy-undocumented-unsafe
-                    match unsafe {
-                        last_edge
-                            .into_node()
-                            .deallocate_and_ascend(alloc.clone())
-                    } {
-                        Some(parent_edge) => parent_edge.forget_node_type(),
-                        None => return None,
+                    {
+                        let parent_edge = unsafe {
+                            last_edge
+                                .into_node()
+                                .deallocate_and_ascend(alloc.clone())
+                        }?;
+                        parent_edge.forget_node_type()
                     }
                 }
             }
@@ -610,10 +614,7 @@ impl<BorrowType: marker::BorrowType, K, V>
         loop {
             edge = match edge.right_kv() {
                 Ok(internal_kv) => return Ok(internal_kv),
-                Err(last_edge) => match last_edge.into_node().ascend() {
-                    Ok(parent_edge) => parent_edge,
-                    Err(root) => return Err(root),
-                },
+                Err(last_edge) => last_edge.into_node().ascend()?,
             }
         }
     }

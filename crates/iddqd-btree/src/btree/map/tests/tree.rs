@@ -185,7 +185,8 @@ fn find_comparator_refs_outlive_call() {
 // in a const block.
 static EMPTY: BTree<u32> = BTree::new();
 const _: () = {
-    assert!(EMPTY.len() == 0);
+    const LEN: usize = EMPTY.len();
+    assert!(LEN == 0);
     assert!(EMPTY.is_empty());
 };
 

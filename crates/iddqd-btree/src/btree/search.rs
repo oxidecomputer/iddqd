@@ -1,3 +1,7 @@
+// The unsafe blocks in this file that came from std don't have safety comments
+// yet. Remove this once they do.
+#![expect(clippy::undocumented_unsafe_blocks)]
+
 use super::node::{ForceResult::*, Handle, NodeRef, marker};
 use SearchResult::*;
 use core::cmp::Ordering;
