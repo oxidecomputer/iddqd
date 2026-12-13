@@ -1,9 +1,6 @@
-use super::{
-    node::{ForceResult::*, Handle, NodeRef, marker},
-    search::SearchBound,
-};
+use super::node::{ForceResult::*, Handle, NodeRef, marker};
 use crate::alloc::AllocatorClone;
-use core::{borrow::Borrow, hint, ptr};
+use core::{hint, ptr};
 
 enum LazyLeafHandle<BorrowType, K, V> {
     Root(NodeRef<BorrowType, K, V, marker::LeafOrInternal>), // not yet descended
@@ -534,33 +531,6 @@ impl<BorrowType: marker::BorrowType, K, V>
             Internal(internal_kv) => {
                 let next_internal_edge = internal_kv.left_edge();
                 next_internal_edge.descend().last_leaf_edge()
-            }
-        }
-    }
-}
-
-impl<BorrowType: marker::BorrowType, K, V>
-    NodeRef<BorrowType, K, V, marker::LeafOrInternal>
-{
-    /// Returns the leaf edge corresponding to the first point at which the
-    /// given bound is true.
-    pub(super) fn lower_bound<Q: ?Sized>(
-        self,
-        mut bound: SearchBound<&Q>,
-    ) -> Handle<NodeRef<BorrowType, K, V, marker::Leaf>, marker::Edge>
-    where
-        Q: Ord,
-        K: Borrow<Q>,
-    {
-        let mut node = self;
-        loop {
-            let (edge, new_bound) = node.find_lower_bound_edge(bound);
-            match edge.force() {
-                Leaf(edge) => return edge,
-                Internal(edge) => {
-                    node = edge.descend();
-                    bound = new_bound;
-                }
             }
         }
     }

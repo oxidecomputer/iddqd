@@ -422,18 +422,6 @@ impl<'a, K: 'a, V: 'a, Type> NodeRef<marker::Immut<'a>, K, V, Type> {
         unsafe { &*ptr }
     }
 
-    /// Borrows a view into the keys stored in the node.
-    pub(super) fn keys(&self) -> &[K] {
-        let leaf = self.into_leaf();
-        // ignore-tidy-undocumented-unsafe
-        unsafe {
-            core::slice::from_raw_parts(
-                leaf.keys.as_ptr().cast::<K>(),
-                usize::from(leaf.len),
-            )
-        }
-    }
-
     /// Borrows a view into the values stored in the node.
     pub(super) fn vals(&self) -> &'a [V] {
         let len = self.len();
