@@ -75,10 +75,12 @@
 //!
 //! Like std's [`BTreeMap`], [`BTree`] uses a large amount of unsafe code
 //! internally. This code is ported wholesale from `std`. There are large chunks
-//! of code removed compared to `std`, and currently no new kinds of unsafe
-//! blocks in `iddqd-btree`. [`BTreeMap`]'s use of unsafe is not fully
-//! documented with `SAFETY` comments, though it has received a great deal of
-//! scrutiny (including more recently with LLM-driven review).
+//! of code removed compared to `std`. Most unsafe code in `iddqd-btree` is
+//! inherited from `std`, and new unsafe blocks have been carefully documented
+//! and architected to fit into the (excellent!) idioms of existing `std` code.
+//! [`BTreeMap`]'s existing use of unsafe is not fully documented with `SAFETY`
+//! comments, though it has received a great deal of scrutiny (including more
+//! recently with LLM-driven review).
 //!
 //! While doing this work, we found one example of unsoundness in std's
 //! [`BTreeMap`]. See [rust-lang/rust#167157]. `iddqd-btree` removes this code
@@ -140,8 +142,8 @@ mod btree;
 mod testing;
 
 pub use btree::map::tree::{
-    BTree, Entry, IntoIter, Iter, IterMut, OccupiedEntry, Range, RangeMut,
-    VacantEntry,
+    BTree, Entry, IntoIter, Iter, IterMut, OccupiedEntries,
+    OccupiedEntriesError, OccupiedEntry, Range, RangeMut, VacantEntry,
 };
 
 // The modules below stand in for the paths std's B-tree uses inside liballoc
