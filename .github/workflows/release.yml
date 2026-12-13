@@ -33,7 +33,7 @@ jobs:
       - name: Install cargo release
         uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
         with:
-          tool: cargo-release@0.25.17,just
+          tool: cargo-release@0.25.22,just
       - uses: taiki-e/create-gh-release-action@045e5c0ed9c50cc1f96de7e891a09ad3daea245f # v1
         with:
           prefix: iddqd
@@ -64,7 +64,7 @@ jobs:
       - name: Install cargo release
         uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
         with:
-          tool: cargo-release@0.25.17,just
+          tool: cargo-release@0.25.22,just
       - uses: taiki-e/create-gh-release-action@045e5c0ed9c50cc1f96de7e891a09ad3daea245f # v1
         with:
           prefix: iddqd-btree
