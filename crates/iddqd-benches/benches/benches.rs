@@ -32,7 +32,10 @@ use iddqd_benches::{
     RecordLargeOwnedU32, RecordOwnedU32,
 };
 use iddqd_test_utils::test_item::{TestItem, TestKey1};
-use std::collections::{BTreeMap, HashMap};
+use std::{
+    collections::{BTreeMap, HashMap},
+    hint::black_box,
+};
 
 /// Size sweep for `get` benches. The routine is fast enough per
 /// iteration to cover several orders of magnitude.
@@ -71,8 +74,8 @@ fn record_large_borrowed(i: u32) -> RecordLargeBorrowedU32 {
 
 // ---------- get ------------------------------------------------------------
 
-/// On each iteration, rebuild a map of size `N` via `build`, then measure one
-/// invocation of `get`. Setup is excluded from the measurement.
+/// Builds a map of size `N` via `build`, then measures `get` on the map across
+/// all iterations.
 fn bench_get<M>(
     c: &mut Criterion,
     name: &str,
@@ -85,14 +88,10 @@ fn bench_get<M>(
             BenchmarkId::from_parameter(size),
             &size,
             |b, &size| {
-                b.iter_batched_ref(
-                    || build(size),
-                    |m| get(m),
-                    // Using a single shared value across all benchmark
-                    // iterations is fine since this benchmark doesn't mutate
-                    // state.
-                    BatchSize::NumBatches(1),
-                );
+                // Share the same map across all iterations. This is fine since
+                // `get` doesn't mutate it.
+                let map = build(size);
+                b.iter(|| get(black_box(&map)));
             },
         );
     }
@@ -683,21 +682,16 @@ fn shrink_to_fit_id_ord_map(c: &mut Criterion) {
 /// Benchmarks the overhead of `IdOrdMap::get_mut`'s `RefMut` guard.
 fn ref_mut_id_ord_map(c: &mut Criterion) {
     c.bench_function("ref_mut/id_ord_map", |b| {
-        b.iter_batched_ref(
-            || {
-                let mut map = IdOrdMap::new();
-                map.insert_overwrite(TestItem::new(1, 'a', "foo", "bar"));
-                map
-            },
-            |map| {
-                let mut item = map.get_mut(TestKey1::new(&1)).unwrap();
-                item.key2 = 'b';
-                drop(item);
-            },
-            // This benchmark doesn't alter the map in a way that affects
-            // `ref_mut`.
-            BatchSize::NumBatches(1),
-        );
+        // Share the same map across all iterations. The benchmark doesn't alter
+        // the map in a way that affects `ref_mut`.
+        let mut map = IdOrdMap::new();
+        map.insert_overwrite(TestItem::new(1, 'a', "foo", "bar"));
+        b.iter(|| {
+            let mut item =
+                black_box(&mut map).get_mut(TestKey1::new(&1)).unwrap();
+            item.key2 = 'b';
+            drop(item);
+        });
     });
 }
 
@@ -1030,14 +1024,10 @@ fn bench_get_large<M>(
             BenchmarkId::from_parameter(size),
             &size,
             |b, &size| {
-                b.iter_batched_ref(
-                    || build(size),
-                    |m| get(m),
-                    // Using a single shared value across all benchmark
-                    // iterations is fine since this benchmark doesn't mutate
-                    // state.
-                    BatchSize::NumBatches(1),
-                );
+                // Share the same map across all iterations. This is fine since
+                // `get` doesn't mutate it.
+                let map = build(size);
+                b.iter(|| get(black_box(&map)));
             },
         );
     }
