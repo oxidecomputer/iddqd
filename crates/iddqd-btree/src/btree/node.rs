@@ -477,6 +477,10 @@ impl<'a, K: 'a, V: 'a, Type> NodeRef<marker::Immut<'a>, K, V, Type> {
         //   or consumes it. (This also relies on the callers of the unsafe
         //   `reborrow_mut`, `awaken` and `DormantMutRef::reborrow` not letting
         //   their borrows overlap.)
+        //
+        // Note that `Handle::into_valmut` goes the other way, from `Immut` to
+        // `ValMut`, and its contract requires that the `Immut` borrow and
+        // everything derived from it have ended.
         unsafe { core::slice::from_raw_parts(vals.cast::<V>(), len) }
     }
 }
@@ -990,6 +994,37 @@ impl<BorrowType: marker::ImmutReborrow, K, V, NodeType, HandleType>
             node: self.node.reborrow(),
             idx: self.idx,
             _marker: PhantomData,
+        }
+    }
+}
+
+impl<'b, K, V>
+    Handle<NodeRef<marker::Immut<'b>, K, V, marker::Leaf>, marker::Edge>
+{
+    /// Turns a leaf edge found by a search on an `Immut` borrow into a `ValMut`
+    /// one, for `range_mut`.
+    ///
+    /// # Safety
+    ///
+    /// 1. The handle must point into a tree that the caller borrows uniquely
+    ///    for `'a`.
+    /// 2. The `Immut` borrow the handle came from must have ended, along with
+    ///    everything derived from it except handles that are also being
+    ///    converted. That includes any other handles, and any `&V` it handed
+    ///    out. A caller that uses a higher-ranked `cmp` meets this requirement
+    ///    for the `&V`s that `cmp` was provided.
+    /// 3. `'a` is unbounded, so the caller must tie it to its unique borrow.
+    /// 4. The caller must make sure the handles never visit the same KV.
+    pub(super) unsafe fn into_valmut<'a>(
+        self,
+    ) -> Handle<NodeRef<marker::ValMut<'a>, K, V, marker::Leaf>, marker::Edge>
+    {
+        let Handle { node: NodeRef { height, node, _marker: _ }, idx, _marker } =
+            self;
+        Handle {
+            node: NodeRef { height, node, _marker: PhantomData },
+            idx,
+            _marker,
         }
     }
 }

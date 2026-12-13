@@ -349,6 +349,20 @@ impl<K: fmt::Debug, V: fmt::Debug> fmt::Debug for Range<'_, K, V> {
     }
 }
 
+/// A mutable iterator over a sub-range of entries in a `BTreeMap`.
+///
+/// This `struct` is created by the [`range_mut_by`] method on [`BTreeMap`]. See
+/// its documentation for more.
+///
+/// [`range_mut_by`]: BTreeMap::range_mut_by
+#[must_use = "iterators are lazy and do nothing unless consumed"]
+pub(crate) struct RangeMut<'a, K: 'a, V: 'a> {
+    inner: LeafRange<marker::ValMut<'a>, K, V>,
+
+    // Be invariant in `K` and `V`
+    _marker: PhantomData<&'a mut (K, V)>,
+}
+
 impl<K, V> BTreeMap<K, V> {
     /// Makes a new, empty `BTreeMap`.
     ///
@@ -463,6 +477,24 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
             Range { inner: root.reborrow().range_search(cmp) }
         } else {
             Range { inner: LeafRange::none() }
+        }
+    }
+
+    /// Constructs a mutable double-ended iterator over a sub-range of elements
+    /// in the map.
+    ///
+    /// See `BTree::range_mut` for the semantics of `cmp`.
+    pub(super) fn range_mut_by<F>(&mut self, cmp: F) -> RangeMut<'_, K, V>
+    where
+        F: FnMut(&V) -> Ordering,
+    {
+        if let Some(root) = &mut self.root {
+            RangeMut {
+                inner: root.range_search_valmut(cmp),
+                _marker: PhantomData,
+            }
+        } else {
+            RangeMut { inner: LeafRange::none(), _marker: PhantomData }
         }
     }
 
@@ -901,6 +933,35 @@ impl<K, V> FusedIterator for Range<'_, K, V> {}
 impl<K, V> Clone for Range<'_, K, V> {
     fn clone(&self) -> Self {
         Range { inner: self.inner.clone() }
+    }
+}
+
+impl<'a, K, V> Iterator for RangeMut<'a, K, V> {
+    type Item = (&'a K, &'a mut V);
+
+    #[inline]
+    fn next(&mut self) -> Option<(&'a K, &'a mut V)> {
+        self.inner.next_checked()
+    }
+
+    fn last(mut self) -> Option<(&'a K, &'a mut V)> {
+        self.next_back()
+    }
+}
+
+impl<'a, K, V> DoubleEndedIterator for RangeMut<'a, K, V> {
+    #[inline]
+    fn next_back(&mut self) -> Option<(&'a K, &'a mut V)> {
+        self.inner.next_back_checked()
+    }
+}
+
+impl<K, V> FusedIterator for RangeMut<'_, K, V> {}
+
+impl<K, V> Default for RangeMut<'_, K, V> {
+    /// Creates an empty `btree_map::RangeMut`.
+    fn default() -> Self {
+        RangeMut { inner: Default::default(), _marker: PhantomData }
     }
 }
 
