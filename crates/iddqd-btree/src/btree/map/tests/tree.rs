@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    BTree, Entry,
+    BTree, Entry, IterMut,
     testing::crash_test::{CrashTestDummy, Panic},
 };
 use hegel::{TestCase, generators as gs};
@@ -9,6 +9,7 @@ use std::{
     cell::Cell,
     collections::BTreeSet as NaiveSet,
     panic::{AssertUnwindSafe, UnwindSafe, catch_unwind},
+    string::String,
 };
 
 fn insert<T: Ord>(tree: &mut BTree<T>, value: T) -> bool {
@@ -212,6 +213,65 @@ fn iter_mut_refs_coexist() {
     // The swaps in `test_all_refs` leave the elements in arbitrary sort order,
     // so we only check invariants and not ordering (via `check`).
     tree.map.check_invariants();
+}
+
+/// Formatting an `IterMut` must not create a shared reference to memory to
+/// which a mutable ref already exists. See
+/// https://github.com/rust-lang/rust/issues/167157.
+fn write_format_write(held: &mut usize, iter: &IterMut<'_, usize>) -> String {
+    *held += 1000;
+    let formatted = format!("{iter:?}");
+    *held += 1000;
+    formatted
+}
+
+#[test]
+fn iter_mut_debug_with_outstanding_refs() {
+    let mut tree = BTree::new();
+    for value in 0..MIN_INSERTS_HEIGHT_2 {
+        insert(&mut tree, value);
+    }
+    let len = tree.len();
+
+    let mut iter = tree.iter_mut();
+    let front = iter.next().unwrap();
+    assert_eq!(
+        write_format_write(front, &iter),
+        format!("IterMut {{ len: {}, .. }}", len - 1),
+    );
+    let back = iter.next_back().unwrap();
+    assert_eq!(
+        write_format_write(back, &iter),
+        format!("IterMut {{ len: {}, .. }}", len - 2),
+    );
+
+    let mut expected: Vec<usize> = (0..len).collect();
+    expected[0] += 2000;
+    expected[len - 1] += 2000;
+    assert_eq!(tree.iter().copied().collect::<Vec<_>>(), expected);
+    // The first element was changed to 2000, so the elements are out of order.
+    // Only the tree's structure can be checked.
+    tree.map.check_invariants();
+}
+
+#[test]
+fn into_iter_debug_mid_iteration() {
+    let mut tree = BTree::new();
+    for value in 0..MIN_INSERTS_HEIGHT_2 {
+        insert(&mut tree, value);
+    }
+    let len = tree.len();
+
+    let mut iter = tree.into_iter();
+    assert_eq!(format!("{iter:?}"), format!("IntoIter {{ len: {len}, .. }}"));
+    assert_eq!(iter.next(), Some(0));
+    assert_eq!(iter.next_back(), Some(len - 1));
+    assert_eq!(
+        format!("{iter:?}"),
+        format!("IntoIter {{ len: {}, .. }}", len - 2),
+    );
+    for _ in iter.by_ref() {}
+    assert_eq!(format!("{iter:?}"), "IntoIter { len: 0, .. }");
 }
 
 const MAX_VALUE: u32 = 300;

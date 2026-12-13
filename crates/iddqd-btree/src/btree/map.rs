@@ -7,7 +7,7 @@ use super::{
 use crate::alloc::{AllocatorClone, Global};
 use core::{
     cmp::Ordering,
-    fmt::{self, Debug},
+    fmt,
     iter::FusedIterator,
     marker::PhantomData,
     mem::{self, ManuallyDrop},
@@ -242,13 +242,6 @@ pub(crate) struct IterMut<'a, K: 'a, V: 'a> {
     _marker: PhantomData<&'a mut (K, V)>,
 }
 
-impl<K: fmt::Debug, V: fmt::Debug> fmt::Debug for IterMut<'_, K, V> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let range = Iter { range: self.range.reborrow(), length: self.length };
-        f.debug_list().entries(range).finish()
-    }
-}
-
 impl<'a, K: 'a, V: 'a> Default for IterMut<'a, K, V> {
     /// Creates an empty `btree_map::IterMut`.
     fn default() -> Self {
@@ -271,20 +264,6 @@ pub(crate) struct IntoIter<K, V, A: AllocatorClone = Global> {
     length: usize,
     /// The BTreeMap will outlive this IntoIter so we don't care about drop order for `alloc`.
     alloc: A,
-}
-
-impl<K, V, A: AllocatorClone> IntoIter<K, V, A> {
-    /// Returns an iterator of references over the remaining items.
-    #[inline]
-    pub(super) fn iter(&self) -> Iter<'_, K, V> {
-        Iter { range: self.range.reborrow(), length: self.length }
-    }
-}
-
-impl<K: Debug, V: Debug, A: AllocatorClone> Debug for IntoIter<K, V, A> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_list().entries(self.iter()).finish()
-    }
 }
 
 impl<K, V, A> Default for IntoIter<K, V, A>
@@ -329,12 +308,6 @@ pub(crate) struct ValuesMut<'a, K, V> {
     inner: IterMut<'a, K, V>,
 }
 
-impl<K, V: fmt::Debug> fmt::Debug for ValuesMut<'_, K, V> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_list().entries(self.inner.iter().map(|(_, val)| val)).finish()
-    }
-}
-
 /// An owning iterator over the values of a `BTreeMap`.
 ///
 /// This `struct` is created by the [`into_values`] method on [`BTreeMap`].
@@ -344,12 +317,6 @@ impl<K, V: fmt::Debug> fmt::Debug for ValuesMut<'_, K, V> {
 #[must_use = "iterators are lazy and do nothing unless consumed"]
 pub(crate) struct IntoValues<K, V, A: AllocatorClone = Global> {
     inner: IntoIter<K, V, A>,
-}
-
-impl<K, V: fmt::Debug, A: AllocatorClone> fmt::Debug for IntoValues<K, V, A> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_list().entries(self.inner.iter().map(|(_, val)| val)).finish()
-    }
 }
 
 impl<K, V> BTreeMap<K, V> {
@@ -633,14 +600,6 @@ impl<K, V> ExactSizeIterator for IterMut<'_, K, V> {
 }
 
 impl<K, V> FusedIterator for IterMut<'_, K, V> {}
-
-impl<'a, K, V> IterMut<'a, K, V> {
-    /// Returns an iterator of references over the remaining items.
-    #[inline]
-    pub(super) fn iter(&self) -> Iter<'_, K, V> {
-        Iter { range: self.range.reborrow(), length: self.length }
-    }
-}
 
 impl<K, V, A: AllocatorClone> IntoIterator for BTreeMap<K, V, A> {
     type Item = (K, V);

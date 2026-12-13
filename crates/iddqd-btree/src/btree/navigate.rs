@@ -19,15 +19,6 @@ impl<'a, K: 'a, V: 'a> Clone for LazyLeafHandle<marker::Immut<'a>, K, V> {
     }
 }
 
-impl<BorrowType, K, V> LazyLeafHandle<BorrowType, K, V> {
-    fn reborrow(&self) -> LazyLeafHandle<marker::Immut<'_>, K, V> {
-        match self {
-            LazyLeafHandle::Root(root) => LazyLeafHandle::Root(root.reborrow()),
-            LazyLeafHandle::Edge(edge) => LazyLeafHandle::Edge(edge.reborrow()),
-        }
-    }
-}
-
 // `front` and `back` are always both `None` or both `Some`.
 pub(super) struct LazyLeafRange<BorrowType, K, V> {
     front: Option<LazyLeafHandle<BorrowType, K, V>>,
@@ -49,14 +40,6 @@ impl<'a, K: 'a, V: 'a> Clone for LazyLeafRange<marker::Immut<'a>, K, V> {
 impl<BorrowType, K, V> LazyLeafRange<BorrowType, K, V> {
     pub(super) fn none() -> Self {
         LazyLeafRange { front: None, back: None }
-    }
-
-    /// Temporarily takes out another, immutable equivalent of the same range.
-    pub(super) fn reborrow(&self) -> LazyLeafRange<marker::Immut<'_>, K, V> {
-        LazyLeafRange {
-            front: self.front.as_ref().map(|f| f.reborrow()),
-            back: self.back.as_ref().map(|b| b.reborrow()),
-        }
     }
 }
 
