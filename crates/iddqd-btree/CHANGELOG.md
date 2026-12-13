@@ -3,6 +3,10 @@
 <!-- next-header -->
 ## Unreleased - ReleaseDate
 
+### Added
+
+- Range queries via `BTree::range` and `BTree::range_mut`. These functions accept callbacks that are expected to return `Ordering::Equal` for elements in the range, and `Ordering::Less` or `Ordering::Greater` otherwise. See their documentation for more details and examples.
+
 ## [0.1.0] - 2026-12-13
 
 Initial release.
