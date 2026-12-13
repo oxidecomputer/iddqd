@@ -3,6 +3,14 @@
 <!-- next-header -->
 ## Unreleased - ReleaseDate
 
+### Added
+
+- Range queries for `IdOrdMap`. See `IdOrdMap::range` and `IdOrdMap::range_mut`. These are similar to `BTreeMap`'s corresponding range queries.
+
+  Note that unlike `BTreeMap::range`, `range` and `range_mut` return an empty iterator, rather than panicking, for a backwards range (such as `5..3`) or a range whose ends are the same key and both excluded (such as `(Bound::Excluded(3), Bound::Excluded(3))`).
+
+- `IntoKeyBounds`, a sealed trait that `range_mut` uses to accept range syntax with owned keys.
+
 ## [0.5.2] - 2026-12-13
 
 ### Added

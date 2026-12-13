@@ -79,6 +79,10 @@ impl NaiveMap {
         self.items.iter().find(|e| e.key1 == key1)
     }
 
+    pub fn get1_mut(&mut self, key1: u8) -> Option<&mut TestItem> {
+        self.items.iter_mut().find(|e| e.key1 == key1)
+    }
+
     pub fn get2(&self, key2: char) -> Option<&TestItem> {
         self.items.iter().find(|e| e.key2 == key2)
     }

@@ -1,5 +1,6 @@
 use super::{IdOrdItem, RefMut, tables::IdOrdMapTables};
 use crate::support::{
+    ItemIndex,
     alloc::Global,
     btree_table,
     item_set::{ConsumingItemSet, ItemSet, ItemSlotsPtr},
@@ -87,7 +88,7 @@ impl<'a, T: IdOrdItem> Iterator for IterMut<'a, T> {
     fn next(&mut self) -> Option<Self::Item> {
         let index = self.iter.next()?;
 
-        // SAFETY: `get_mut` requires that we pass each `index` at most once
+        // SAFETY: `ref_mut_at` requires that we pass each `index` at most once
         // for the lifetime of `self.items`. We do, because:
         //
         // * `self.iter` visits each entry of the B-tree once, and
@@ -96,11 +97,7 @@ impl<'a, T: IdOrdItem> Iterator for IterMut<'a, T> {
         //
         // The user's `Ord` is not called at any point, since iteration is
         // structural.
-        let item: &'a mut T = unsafe { self.items.get_mut(index) };
-
-        let hash = self.tables.make_hash(item);
-
-        Some(RefMut::new(self.tables.state().clone(), hash, item))
+        Some(unsafe { ref_mut_at(&mut self.items, self.tables, index) })
     }
 
     #[inline]
@@ -117,6 +114,152 @@ impl<'a, T: IdOrdItem> ExactSizeIterator for IterMut<'a, T> {
 }
 
 impl<'a, T: IdOrdItem> FusedIterator for IterMut<'a, T> {}
+
+/// An iterator over a sub-range of items in an [`IdOrdMap`].
+///
+/// This `struct` is created by the [`range`] method on [`IdOrdMap`]. See its
+/// documentation for more.
+///
+/// [`IdOrdMap`]: crate::IdOrdMap
+/// [`range`]: crate::IdOrdMap::range
+#[derive(Clone, Debug)]
+pub struct Range<'a, T: IdOrdItem> {
+    items: &'a ItemSet<T, Global>,
+    iter: btree_table::Range<'a>,
+}
+
+impl<'a, T: IdOrdItem> Range<'a, T> {
+    pub(super) fn new(
+        items: &'a ItemSet<T, Global>,
+        iter: btree_table::Range<'a>,
+    ) -> Self {
+        Self { items, iter }
+    }
+}
+
+impl<'a, T: IdOrdItem> Iterator for Range<'a, T> {
+    type Item = &'a T;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        let index = self.iter.next()?;
+        Some(&self.items[index])
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.iter.size_hint()
+    }
+}
+
+impl<T: IdOrdItem> DoubleEndedIterator for Range<'_, T> {
+    #[inline]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        let index = self.iter.next_back()?;
+        Some(&self.items[index])
+    }
+}
+
+// `iddqd_btree::Range` is a `FusedIterator`, so `Range` is as well.
+impl<T: IdOrdItem> FusedIterator for Range<'_, T> {}
+
+/// A mutable iterator over a sub-range of items in an [`IdOrdMap`].
+///
+/// This iterator returns [`RefMut`] instances.
+///
+/// This `struct` is created by the [`range_mut`] method on [`IdOrdMap`]. See
+/// its documentation for more.
+///
+/// [`IdOrdMap`]: crate::IdOrdMap
+/// [`range_mut`]: crate::IdOrdMap::range_mut
+#[derive(Debug)]
+pub struct RangeMut<'a, T: IdOrdItem> {
+    items: ItemSlotsPtr<'a, T>,
+    tables: &'a IdOrdMapTables,
+    iter: btree_table::Range<'a>,
+}
+
+impl<'a, T: IdOrdItem> RangeMut<'a, T> {
+    // Taking an already-built `btree_table::Range`, rather than the bounds,
+    // means `BTree::range` (and every call to the user's `Ord`) is over before
+    // `items` is borrowed mutably and before any `RefMut` exists.
+    pub(super) fn new(
+        items: &'a mut ItemSet<T, Global>,
+        tables: &'a IdOrdMapTables,
+        iter: btree_table::Range<'a>,
+    ) -> Self {
+        Self { items: ItemSlotsPtr::new(items.slots_mut()), tables, iter }
+    }
+}
+
+impl<'a, T: IdOrdItem> Iterator for RangeMut<'a, T> {
+    type Item = RefMut<'a, T>;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        let index = self.iter.next()?;
+
+        // SAFETY: `ref_mut_at` requires that we pass each `index` at most once
+        // for the lifetime of `self.items`. We do, because:
+        //
+        // * `self.iter` returns each entry of the B-tree at most once, from
+        //   either end. (`BTree::range` documents this, whatever its
+        //   comparator returns.)
+        // * no two entries hold the same index (the no-duplicate invariant in
+        //   the `btree_table` module docs).
+        //
+        // The user's `Ord` is not called at any point, since iteration is
+        // structural. (`IdOrdMap::range_mut` only called it to find the range,
+        // before `self.items` was created.)
+        Some(unsafe { ref_mut_at(&mut self.items, self.tables, index) })
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.iter.size_hint()
+    }
+}
+
+impl<'a, T: IdOrdItem> DoubleEndedIterator for RangeMut<'a, T> {
+    #[inline]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        let index = self.iter.next_back()?;
+
+        // SAFETY: See the safety comment on `next`.
+        Some(unsafe { ref_mut_at(&mut self.items, self.tables, index) })
+    }
+}
+
+// `iddqd_btree::Range` is a `FusedIterator`, so `RangeMut` is as well.
+impl<'a, T: IdOrdItem> FusedIterator for RangeMut<'a, T> {}
+
+/// Returns a `RefMut` to the item at `index`.
+///
+/// This calls the user's `key()` and `Hash` on the returned item, to record
+/// its key's hash. Nothing else refers to that item yet.
+///
+/// # Panics
+///
+/// Panics, like [`ItemSlotsPtr::get_mut`], if `index` is out of bounds or its
+/// slot is vacant.
+///
+/// # Safety
+///
+/// Across the lifetime `'a` of the `ItemSlotsPtr<'a, T>` that `items` points
+/// to, the caller must pass each `index` at most once. That's what keeps the
+/// returned `RefMut`s from aliasing each other.
+#[inline]
+unsafe fn ref_mut_at<'a, T: IdOrdItem>(
+    items: &mut ItemSlotsPtr<'a, T>,
+    tables: &'a IdOrdMapTables,
+    index: ItemIndex,
+) -> RefMut<'a, T> {
+    // SAFETY: The caller is required to pass in each index at most once for the
+    // lifetime of `items`. This is exactly what `get_mut` requires.
+    let item: &'a mut T = unsafe { items.get_mut(index) };
+    let hash = tables.make_hash(item);
+    RefMut::new(tables.state().clone(), hash, item)
+}
 
 /// An iterator over the elements of a [`IdOrdMap`] by ownership.
 ///

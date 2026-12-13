@@ -21,7 +21,7 @@ pub(crate) mod trait_defs;
 pub use daft_impls::Diff;
 pub use entry::{Entry, OccupiedEntry, VacantEntry};
 pub use imp::IdOrdMap;
-pub use iter::{IntoIter, Iter, IterMut};
+pub use iter::{IntoIter, Iter, IterMut, Range, RangeMut};
 #[cfg(feature = "proptest")]
 pub use proptest_impls::{IdOrdMapStrategy, IdOrdMapValueTree, prop_strategy};
 pub use ref_mut::RefMut;

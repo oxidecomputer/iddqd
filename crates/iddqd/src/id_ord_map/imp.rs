@@ -1,8 +1,9 @@
 use super::{
-    Entry, IdOrdItem, IntoIter, Iter, IterMut, OccupiedEntry, RefMut,
-    VacantEntry, tables::IdOrdMapTables,
+    Entry, IdOrdItem, IntoIter, Iter, IterMut, OccupiedEntry, Range, RangeMut,
+    RefMut, VacantEntry, tables::IdOrdMapTables,
 };
 use crate::{
+    IntoKeyBounds,
     errors::DuplicateItem,
     internal::{ValidateChaos, ValidateCompact, ValidationError},
     support::{
@@ -12,7 +13,7 @@ use crate::{
         map_hash::MapHash,
     },
 };
-use core::fmt;
+use core::{fmt, ops::RangeBounds};
 use equivalent::{Comparable, Equivalent};
 
 /// An ordered map where the keys are part of the values, based on a B-Tree.
@@ -635,6 +636,147 @@ impl<T: IdOrdItem> IdOrdMap<T> {
     #[inline]
     pub fn iter_mut(&mut self) -> IterMut<'_, T> {
         IterMut::new(&mut self.items, &self.tables)
+    }
+
+    /// Constructs a double-ended iterator over a sub-range of items in the map.
+    /// The simplest way is to use the range syntax `min..max`, thus
+    /// `range(min..max)` will yield items from min (inclusive) to max
+    /// (exclusive). The range may also be entered as `(Bound<Q>, Bound<Q>)`, so
+    /// for example `range((Excluded(4), Included(10)))` will yield a
+    /// left-exclusive, right-inclusive range from 4 to 10.
+    ///
+    /// Similar to [`BTreeMap`], the iteration is ordered by [`T::Key`].
+    ///
+    /// Unlike [`BTreeMap::range`], this does not panic if range `start > end`,
+    /// or if range `start == end` and both bounds are `Excluded`. The iterator
+    /// is empty instead.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use iddqd::{IdOrdItem, IdOrdMap, id_upcast};
+    /// use std::ops::Bound::Included;
+    ///
+    /// #[derive(Debug)]
+    /// struct Item {
+    ///     id: u32,
+    ///     value: &'static str,
+    /// }
+    ///
+    /// impl IdOrdItem for Item {
+    ///     type Key<'a> = u32;
+    ///
+    ///     fn key(&self) -> Self::Key<'_> {
+    ///         self.id
+    ///     }
+    ///
+    ///     id_upcast!();
+    /// }
+    ///
+    /// let mut map = IdOrdMap::new();
+    /// map.insert_unique(Item { id: 3, value: "a" }).unwrap();
+    /// map.insert_unique(Item { id: 5, value: "b" }).unwrap();
+    /// map.insert_unique(Item { id: 8, value: "c" }).unwrap();
+    /// for item in map.range((Included(4), Included(8))) {
+    ///     println!("{}: {}", item.id, item.value);
+    /// }
+    /// assert_eq!(Some(5), map.range(4..).next().map(|item| item.id));
+    /// ```
+    ///
+    /// [`BTreeMap`]: std::collections::BTreeMap
+    /// [`BTreeMap::range`]: std::collections::BTreeMap::range
+    /// [`T::Key`]: crate::IdOrdItem::Key
+    pub fn range<'a, Q, R>(&'a self, range: R) -> Range<'a, T>
+    where
+        Q: ?Sized + Comparable<T::Key<'a>>,
+        R: RangeBounds<Q>,
+    {
+        let iter = self.tables.key_to_item.range(
+            range.start_bound(),
+            range.end_bound(),
+            |index| self.items[index].key(),
+        );
+        Range::new(&self.items, iter)
+    }
+
+    /// Constructs a mutable double-ended iterator over a sub-range of items in
+    /// the map. The simplest way is to use the range syntax `min..max`, thus
+    /// `range_mut(min..max)` will yield items from min (inclusive) to max
+    /// (exclusive). The range may also be entered as `(Bound<T::Key>,
+    /// Bound<T::Key>)`, so for example `range_mut((Excluded(4), Included(10)))`
+    /// will yield a left-exclusive, right-inclusive range from 4 to 10.
+    ///
+    /// Similar to [`BTreeMap`], the iteration is ordered by [`T::Key`].
+    ///
+    /// Unlike [`range`](Self::range), the bounds are owned keys, as with
+    /// [`get_mut`](Self::get_mut). See [_Mutable lookups take owned keys_] for
+    /// why.
+    ///
+    /// Unlike [`BTreeMap::range_mut`], this does not panic if range
+    /// `start > end`, or if range `start == end` and both bounds are
+    /// `Excluded`. The iterator is empty instead.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use iddqd::{IdOrdItem, IdOrdMap, id_upcast};
+    ///
+    /// #[derive(Debug)]
+    /// struct Account {
+    ///     name: &'static str,
+    ///     balance: i32,
+    /// }
+    ///
+    /// impl IdOrdItem for Account {
+    ///     type Key<'a> = &'static str;
+    ///
+    ///     fn key(&self) -> Self::Key<'_> {
+    ///         self.name
+    ///     }
+    ///
+    ///     id_upcast!();
+    /// }
+    ///
+    /// let mut map = IdOrdMap::new();
+    /// for name in ["Alice", "Bob", "Carol", "Cheryl"] {
+    ///     map.insert_unique(Account { name, balance: 0 }).unwrap();
+    /// }
+    /// for mut account in map.range_mut("B".."Cheryl") {
+    ///     account.balance += 100;
+    /// }
+    /// for account in &map {
+    ///     println!("{} => {}", account.name, account.balance);
+    /// }
+    /// ```
+    ///
+    /// [`BTreeMap`]: std::collections::BTreeMap
+    /// [`BTreeMap::range_mut`]: std::collections::BTreeMap::range_mut
+    /// [`T::Key`]: crate::IdOrdItem::Key
+    /// [_Mutable lookups take owned keys_]:
+    ///     crate#mutable-lookups-take-owned-keys
+    pub fn range_mut<'k, R>(&mut self, range: R) -> RangeMut<'_, T>
+    where
+        T: 'k,
+        R: IntoKeyBounds<T::Key<'k>>,
+    {
+        let (start, end) = range.into_key_bounds();
+        // The shortened bounds borrow `self.items`, so this block ensures that
+        // they're dropped before `RangeMut::new` borrows it mutably.
+        let iter = {
+            // The bounds are compared with item keys using the key type's `Ord`
+            // impl. Shortening their lifetime with `upcast_key` stops that impl
+            // from storing an item's key inside a bound and keeping it after
+            // the lookup. See "Mutable lookups take owned keys" in the crate
+            // docs.
+            let start = start.map(T::upcast_key);
+            let end = end.map(T::upcast_key);
+            self.tables.key_to_item.range(
+                start.as_ref(),
+                end.as_ref(),
+                |index| self.items[index].key(),
+            )
+        };
+        RangeMut::new(&mut self.items, &self.tables, iter)
     }
 
     /// Checks general invariants of the map.
