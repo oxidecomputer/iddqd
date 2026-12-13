@@ -12,7 +12,8 @@ undocumented_unsafe_blocks = { level = "warn" }
 
 [workspace.lints.rust]
 # `cfg(soteria)` is set by the Soteria symbolic-execution frontend.
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(doc_cfg)", "cfg(soteria)"] }
+# `cfg(randomized_layouts)` is set in std's B-tree tests vendored into iddqd-btree.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(doc_cfg)", "cfg(randomized_layouts)", "cfg(soteria)"] }
 
 [workspace.dependencies]
 allocator-api2 = { version = "0.2.21", default-features = false, features = ["alloc"] }
