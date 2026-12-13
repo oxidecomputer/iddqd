@@ -7,10 +7,27 @@
 
 - `IdOrdMap::try_reserve`, matching the other maps. Like `IdOrdMap::reserve`, it only reserves capacity for items, since the B-tree index can't reserve capacity ahead of time.
 
+- `IdOrdMap` is now available without the `std` feature, so it can be used in no-std builds. (`alloc` is still required.) Previously, `IdOrdMap` needed `std` for a thread-local, which is gone now that the map is backed by `iddqd-btree`. See the first entry under "Changed" below.
+
 ### Changed
 
-- `IdOrdMap` no longer requires the `std` feature, so it is now available in no-std builds. (`alloc` is still required.) It used to need `std` for a thread-local, which went away when the map's B-tree was replaced with `iddqd-btree`.
+- `IdOrdMap` is now backed by a new `iddqd-btree` crate. That crate is a fork of the standard library's B-tree which supports external comparators. Previously, `IdOrdMap` used std's `BTreeMap`, and passed its comparator in through a thread-local.
+
+  As a result, `IdOrdMap` has significantly less unsafe code and is quite a bit faster. In benchmarks with integer keys:
+
+  - Lookups with `get` are 55–65% faster.
+  - Inserts and removes are 35–45% faster, and lookups through the entry API are around 60% faster.
+  - Iteration is 35–65% faster.
+
+- iddqd now always depends on `iddqd-btree` and `foldhash`. Previously, `foldhash` was an optional dependency, enabled by the `std` and `default-hasher` features.
+
 - MSRV updated to Rust 1.89.
+
+### Fixed
+
+- A `key()` or `Ord` implementation that uses a second `IdOrdMap` no longer causes a panic. Previously, the second map's lookup would clear the thread-local comparator while the first map's operation was still using it, and the first map's next comparison would panic. As documented in the "Changed" section, this thread-local comparator has now been removed.
+
+- The `default-hasher` feature no longer turns on foldhash's `std` feature, so it can be used on targets that don't have std. Previously, enabling `default-hasher` without `std` failed to build on those targets.
 
 ## [0.5.1] - 2026-12-04
 

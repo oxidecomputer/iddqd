@@ -1,5 +1,104 @@
-//! A fork of std's BTreeMap (Rust 1.100.1, commit 20ddd0171) that iddqd uses to
-//! search with external comparators.
+//! A low-level ordered set with support for external comparators.
+//!
+//! This is a fork of std's [`BTreeMap`] (Rust 1.100.1, commit 20ddd0171) that
+//! allows for comparisons to be performed using a passed-in comparator
+//! function, as opposed to using the `Ord` trait. This is similar to:
+//!
+//! * [`slice::binary_search_by`], which accepts an external comparator function.
+//! * hashbrown's [`HashTable`], which allows for the use of a passed-in hash function.
+//!
+//! # Motivation
+//!
+//! The standard library's [`BTreeMap`] (respectively, [`BTreeSet`]) require
+//! that the key (resp. item) type implement [`Ord`]. This is suitable for many
+//! cases, but doesn't work where the comparison requires data not stored on the
+//! key type. The [`iddqd`] crate is one such use case, since its maps store
+//! data externally from the key type.
+//!
+//! Using [`BTree`] correctly requires a certain degree of care, similar to
+//! using [`HashTable`]. In particular, consistent comparators should be used
+//! for all operations on the tree. If you make a mistake, the tree will behave
+//! incorrectly; see the documentation on [`BTree`] for more details.
+//!
+//! # Examples
+//!
+//! ```
+//! use iddqd_btree::{BTree, Entry};
+//!
+//! let mut tree: BTree<&str> = BTree::new();
+//!
+//! // There is no `insert` method. To insert an element, use `entry`, then
+//! // `insert` if vacant.
+//! for name in ["cherry", "apple", "banana"] {
+//!     match tree.entry(|stored| stored.cmp(&name)) {
+//!         Entry::Vacant(entry) => {
+//!             entry.insert(name);
+//!         }
+//!         Entry::Occupied(_) => panic!("{name} is already in the tree"),
+//!     }
+//! }
+//!
+//! // Iteration follows the order defined by the comparator.
+//! assert_eq!(
+//!     tree.iter().collect::<Vec<_>>(),
+//!     [&"apple", &"banana", &"cherry"]
+//! );
+//!
+//! assert_eq!(tree.find(|stored| stored.cmp(&"banana")), Some(&"banana"));
+//! assert_eq!(tree.find(|stored| stored.cmp(&"durian")), None);
+//! ```
+//!
+//! # Unsafe code
+//!
+//! Like std's [`BTreeMap`], [`BTree`] uses a large amount of unsafe code
+//! internally. This code is ported wholesale from `std`. There are large chunks
+//! of code removed compared to `std`, and currently no new kinds of unsafe
+//! blocks in `iddqd-btree`. [`BTreeMap`]'s use of unsafe is not fully
+//! documented with `SAFETY` comments, though it has received a great deal of
+//! scrutiny (including more recently with LLM-driven review).
+//!
+//! While doing this work, we found one example of unsoundness in std's
+//! [`BTreeMap`]. See [rust-lang/rust#167157]. `iddqd-btree` removes this code
+//! so is not susceptible to this unsoundness.
+//!
+//! # Testing and verification
+//!
+//! `iddqd-btree` is independently validated through many of [the same means] as
+//! `iddqd`:
+//!
+//! * Unit tests
+//! * Model-based tests (stateful property-based tests) using [`BTreeSet`] as
+//!   the oracle
+//! * Property-based tests for panic safety
+//! * Miri tests for unsafe code, checked against both Stacked and Tree Borrows
+//! * Compile-fail UI tests to ensure invalid patterns are rejected by the borrow
+//!   checker
+//! * Bounded formal verification for core invariants and UB using [Soteria]
+//! * LLM-driven adversarial review, via Google's [unsafe code review skill];
+//!   neither Claude Mythos 5.2 and GPT-6 Sol found any unsoundness
+//!
+//! Transitively, through the corresponding tests in `iddqd`, the following are
+//! also validated:
+//!
+//! * Unit and property-based tests for several different kinds of pathological
+//!   `Ord` implementations
+//!
+//! Pathological user implementations written in safe Rust might corrupt
+//! internal [`BTree`] state and result in panics, but should never cause UB.
+//!
+//! For more information on our validation philosophy, see [this Oxide blog entry].
+//!
+//! [`BTreeMap`]: real_alloc::collections::BTreeMap
+//! [`BTreeSet`]: real_alloc::collections::BTreeSet
+//! [`slice::binary_search_by`]: slice::binary_search_by
+//! [`HashTable`]: https://docs.rs/hashbrown/latest/hashbrown/struct.HashTable.html
+//! [`Ord`]: core::cmp::Ord
+//! [`iddqd`]: https://docs.rs/iddqd
+//! [rust-lang/rust#167157]: https://github.com/rust-lang/rust/issues/167157
+//! [the same means]: https://docs.rs/iddqd/latest/iddqd/#testing-and-verification
+//! [Soteria]: https://github.com/giltho/soteria
+//! [this Oxide blog entry]: https://oxide.computer/blog/iddqd-unsafe#validating-iddqd
+//! [unsafe code review skill]: https://github.com/google/rust-skills
 
 #![no_std]
 // The handle types in the vendored code are deeply nested by design
