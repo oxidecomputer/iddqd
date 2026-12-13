@@ -73,7 +73,7 @@ impl<BorrowType: marker::ImmutReborrow, K, V, Type>
         // The search runs on a reborrow of this node. The node's length can't
         // change between the search and the handles built below, because `cmp`
         // is only given shared references to the node's values.
-        match self.reborrow().find_index_by(cmp) {
+        match self.reborrow().find_index_by(cmp, 0) {
             // SAFETY: `find_index_by` only returns `KV(idx)` for an index into
             // the node's values, so `idx < self.len()`.
             IndexResult::KV(idx) => Found(unsafe { Handle::new_kv(self, idx) }),
@@ -111,7 +111,7 @@ impl<'a, K: 'a, V: 'a>
         F: FnMut(&'a V) -> Ordering,
     {
         loop {
-            self = match self.find_index_by(&mut cmp) {
+            self = match self.find_index_by(&mut cmp, 0) {
                 // SAFETY: `find_index_by` only returns `KV(idx)` for an index into
                 // the node's values, so `idx < self.len()`.
                 IndexResult::KV(idx) => {
@@ -134,20 +134,34 @@ impl<'a, K: 'a, V: 'a>
 
 impl<'a, K: 'a, V: 'a, Type> NodeRef<marker::Immut<'a>, K, V, Type> {
     /// Returns either the KV index in the node of the element that `cmp`
-    /// selects, or the edge index where that element belongs.
+    /// selects, or the edge index where that element belongs, starting from a
+    /// particular index.
     ///
     /// The result is meaningful only if the tree is ordered consistently with
     /// `cmp`.
-    fn find_index_by<F>(&self, cmp: &mut F) -> IndexResult
+    ///
+    /// Callers rely on the returned index always being >= `start_index`. In
+    /// the return value:
+    ///
+    /// * If it is `IndexResult::KV(idx)`, `start_index <= idx < len`.
+    /// * If it is `Edge(idx)`, `start_index <= idx <= len`.
+    fn find_index_by<F>(&self, cmp: &mut F, start_index: usize) -> IndexResult
     where
         F: FnMut(&'a V) -> Ordering,
     {
         let vals = self.vals();
-        for (idx, val) in vals.iter().enumerate() {
+        // std uses `get_unchecked` for this. We use a checked slice instead to
+        // avoid memory safety depending on `start_index` being in bounds.
+        // (There doesn't appear to be a measurable performance difference.)
+        for (offset, val) in vals[start_index..].iter().enumerate() {
             match cmp(val) {
                 Ordering::Less => {}
-                Ordering::Equal => return IndexResult::KV(idx),
-                Ordering::Greater => return IndexResult::Edge(idx),
+                Ordering::Equal => {
+                    return IndexResult::KV(start_index + offset);
+                }
+                Ordering::Greater => {
+                    return IndexResult::Edge(start_index + offset);
+                }
             }
         }
         IndexResult::Edge(vals.len())
