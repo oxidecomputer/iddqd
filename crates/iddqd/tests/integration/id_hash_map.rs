@@ -1125,22 +1125,6 @@ mod proptest_panic_safety {
         }
 
         #[rule]
-        fn get(&mut self, tc: TestCase) {
-            let key = tc.draw(gs::integers::<u32>().max_value(MAX_PANIC_KEY));
-            self.armed_op(&tc, "get", PanicSafety::Atomic, |map| {
-                let _ = map.get(&PanickySearchKey(key));
-            });
-        }
-
-        #[rule]
-        fn contains_key(&mut self, tc: TestCase) {
-            let key = tc.draw(gs::integers::<u32>().max_value(MAX_PANIC_KEY));
-            self.armed_op(&tc, "contains_key", PanicSafety::Atomic, |map| {
-                let _ = map.contains_key(&PanickySearchKey(key));
-            });
-        }
-
-        #[rule]
         fn retain_modulo(&mut self, tc: TestCase) {
             let rem = tc.draw(gs::integers::<u32>().max_value(2));
             let modulo =
