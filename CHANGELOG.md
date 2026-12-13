@@ -9,6 +9,7 @@
 
 ### Changed
 
+- `IdOrdMap` no longer requires the `std` feature, so it is now available in no-std builds. (`alloc` is still required.) It used to need `std` for a thread-local, which went away when the map's B-tree was replaced with `iddqd-btree`.
 - MSRV updated to Rust 1.89.
 
 ## [0.5.1] - 2026-12-04

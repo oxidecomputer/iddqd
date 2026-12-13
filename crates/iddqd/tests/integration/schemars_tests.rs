@@ -1,17 +1,14 @@
 use expectorate::assert_contents;
 use iddqd::{
-    BiHashItem, BiHashMap, IdHashItem, IdHashMap, TriHashItem, TriHashMap,
+    BiHashItem, BiHashMap, IdHashItem, IdHashMap, IdOrdItem, IdOrdMap,
+    TriHashItem, TriHashMap,
     bi_hash_map::{BiHashMapAsMap, BiHashMapAsSeq},
     bi_upcast,
     id_hash_map::{IdHashMapAsMap, IdHashMapAsSeq},
+    id_ord_map::{IdOrdMapAsMap, IdOrdMapAsSeq},
     id_upcast,
     tri_hash_map::{TriHashMapAsMap, TriHashMapAsSeq},
     tri_upcast,
-};
-#[cfg(feature = "std")]
-use iddqd::{
-    IdOrdItem, IdOrdMap,
-    id_ord_map::{IdOrdMapAsMap, IdOrdMapAsSeq},
 };
 use schemars::{JsonSchema, schema_for};
 use serde::{Deserialize, Serialize};
@@ -71,7 +68,6 @@ impl TriHashItem for TestUser {
     tri_upcast!();
 }
 
-#[cfg(feature = "std")]
 impl IdOrdItem for TestUser {
     type Key<'a> = &'a str;
 
@@ -96,7 +92,6 @@ fn schema_fixtures() {
         &to_string_pretty_ln(&schema),
     );
 
-    #[cfg(feature = "std")]
     {
         let schema = schema_for!(IdOrdMap<TestUser>);
         assert_contents(
@@ -136,7 +131,6 @@ fn schema_fixtures() {
     );
 }
 
-#[cfg(feature = "std")]
 #[test]
 fn container_fixtures() {
     #[derive(JsonSchema)]
@@ -210,14 +204,12 @@ fn as_seq_schemas_match_default() {
         schema_for!(TriHashMapAsSeq<TestUser>),
         schema_for!(TriHashMap<TestUser>),
     );
-    #[cfg(feature = "std")]
     assert_eq!(
         schema_for!(IdOrdMapAsSeq<TestUser>),
         schema_for!(IdOrdMap<TestUser>),
     );
 }
 
-#[cfg(feature = "std")]
 #[test]
 fn as_seq_container_matches_default() {
     #[derive(JsonSchema)]

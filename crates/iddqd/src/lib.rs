@@ -54,7 +54,6 @@
 //! An example for [`IdOrdMap`]:
 //!
 //! ```
-//! # #[cfg(feature = "std")] {
 //! use iddqd::{IdOrdItem, IdOrdMap, id_upcast};
 //!
 //! #[derive(Debug)]
@@ -90,7 +89,6 @@
 //! for user in &users {
 //!     println!("User {}: {}", user.name, user.age);
 //! }
-//! # }
 //! ```
 //!
 //! Keys don't have to be borrowed from the value. For smaller `Copy` types,
@@ -98,7 +96,6 @@
 //! [`IdOrdMap`] with a small integer key:
 //!
 //! ```
-//! # #[cfg(feature = "std")] {
 //! # use iddqd::{IdOrdMap, IdOrdItem, id_upcast};
 //! struct Record {
 //!     id: u32,
@@ -117,7 +114,6 @@
 //! }
 //!
 //! // ...
-//! # }
 //! ```
 //!
 //! An example for [`IdHashMap`], showing a complex borrowed key. Here,
@@ -370,13 +366,7 @@
 //!
 //! # No-std compatibility
 //!
-//! Most of this crate is no-std compatible, though [`alloc`] is required.
-//!
-//! The [`IdOrdMap`] type is not currently no-std compatible due to its use of a
-//! thread-local. This thread-local is just a way to work around a limitation in
-//! std's `BTreeMap` API, though. Either a custom B-Tree implementation, or a
-//! platform-specific notion of thread locals, would suffice to make
-//! [`IdOrdMap`] no-std compatible.
+//! This crate is no-std compatible, though [`alloc`] is required.
 //!
 //! # Optional features
 //!
@@ -454,7 +444,6 @@ mod macros;
 pub mod bi_hash_map;
 pub mod errors;
 pub mod id_hash_map;
-#[cfg(feature = "std")]
 pub mod id_ord_map;
 #[doc(hidden)]
 pub mod internal;
@@ -464,15 +453,12 @@ mod support;
 pub mod tri_hash_map;
 
 pub use bi_hash_map::{imp::BiHashMap, trait_defs::BiHashItem};
-// Re-exports of equivalent traits. Comparable is only used by IdOrdMap, hence
-// is restricted to std.
-#[cfg(feature = "std")]
+// Re-exports of equivalent traits.
 #[doc(no_inline)]
 pub use equivalent::Comparable;
 #[doc(no_inline)]
 pub use equivalent::Equivalent;
 pub use id_hash_map::{imp::IdHashMap, trait_defs::IdHashItem};
-#[cfg(feature = "std")]
 pub use id_ord_map::{imp::IdOrdMap, trait_defs::IdOrdItem};
 #[cfg(feature = "daft")]
 pub use support::daft_utils::IdLeaf;

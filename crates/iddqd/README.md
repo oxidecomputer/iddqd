@@ -340,13 +340,7 @@ tests depend on nextest’s process-per-test model.
 
 ## No-std compatibility
 
-Most of this crate is no-std compatible, though [`alloc`] is required.
-
-The [`IdOrdMap`] type is not currently no-std compatible due to its use of a
-thread-local. This thread-local is just a way to work around a limitation in
-std’s `BTreeMap` API, though. Either a custom B-Tree implementation, or a
-platform-specific notion of thread locals, would suffice to make
-[`IdOrdMap`] no-std compatible.
+This crate is no-std compatible, though [`alloc`] is required.
 
 ## Optional features
 
