@@ -51,17 +51,6 @@ impl<'a, T> DormantMutRef<'a, T> {
         // SAFETY: our own safety conditions imply this reference is again unique.
         unsafe { &mut *self.ptr.as_ptr() }
     }
-
-    /// Borrows a new shared reference from the unique borrow initially captured.
-    ///
-    /// # Safety
-    ///
-    /// The reborrow must have ended, i.e., the reference returned by `new` and
-    /// all pointers and references derived from it, must not be used anymore.
-    pub(super) unsafe fn reborrow_shared(&self) -> &'a T {
-        // SAFETY: our own safety conditions imply this reference is again unique.
-        unsafe { &*self.ptr.as_ptr() }
-    }
 }
 
 #[cfg(test)]

@@ -3,117 +3,7 @@ use super::{
     search::SearchBound,
 };
 use crate::alloc::AllocatorClone;
-use core::{borrow::Borrow, hint, ops::RangeBounds, ptr};
-// `front` and `back` are always both `None` or both `Some`.
-pub(super) struct LeafRange<BorrowType, K, V> {
-    front:
-        Option<Handle<NodeRef<BorrowType, K, V, marker::Leaf>, marker::Edge>>,
-    back: Option<Handle<NodeRef<BorrowType, K, V, marker::Leaf>, marker::Edge>>,
-}
-
-impl<'a, K: 'a, V: 'a> Clone for LeafRange<marker::Immut<'a>, K, V> {
-    fn clone(&self) -> Self {
-        LeafRange { front: self.front.clone(), back: self.back.clone() }
-    }
-}
-
-impl<B, K, V> Default for LeafRange<B, K, V> {
-    fn default() -> Self {
-        LeafRange { front: None, back: None }
-    }
-}
-
-impl<BorrowType, K, V> LeafRange<BorrowType, K, V> {
-    pub(super) fn none() -> Self {
-        LeafRange { front: None, back: None }
-    }
-
-    fn is_empty(&self) -> bool {
-        self.front == self.back
-    }
-
-    /// Temporarily takes out another, immutable equivalent of the same range.
-    pub(super) fn reborrow(&self) -> LeafRange<marker::Immut<'_>, K, V> {
-        LeafRange {
-            front: self.front.as_ref().map(|f| f.reborrow()),
-            back: self.back.as_ref().map(|b| b.reborrow()),
-        }
-    }
-}
-
-impl<'a, K, V> LeafRange<marker::Immut<'a>, K, V> {
-    #[inline]
-    pub(super) fn next_checked(&mut self) -> Option<(&'a K, &'a V)> {
-        self.perform_next_checked(|kv| kv.into_kv())
-    }
-
-    #[inline]
-    pub(super) fn next_back_checked(&mut self) -> Option<(&'a K, &'a V)> {
-        self.perform_next_back_checked(|kv| kv.into_kv())
-    }
-}
-
-impl<'a, K, V> LeafRange<marker::ValMut<'a>, K, V> {
-    #[inline]
-    pub(super) fn next_checked(&mut self) -> Option<(&'a K, &'a mut V)> {
-        // ignore-tidy-undocumented-unsafe
-        self.perform_next_checked(|kv| {
-            unsafe { ptr::read(kv) }.into_kv_valmut()
-        })
-    }
-
-    #[inline]
-    pub(super) fn next_back_checked(&mut self) -> Option<(&'a K, &'a mut V)> {
-        // ignore-tidy-undocumented-unsafe
-        self.perform_next_back_checked(|kv| {
-            unsafe { ptr::read(kv) }.into_kv_valmut()
-        })
-    }
-}
-
-impl<BorrowType: marker::BorrowType, K, V> LeafRange<BorrowType, K, V> {
-    /// If possible, extract some result from the following KV and move to the edge beyond it.
-    fn perform_next_checked<F, R>(&mut self, f: F) -> Option<R>
-    where
-        F: Fn(
-            &Handle<
-                NodeRef<BorrowType, K, V, marker::LeafOrInternal>,
-                marker::KV,
-            >,
-        ) -> R,
-    {
-        if self.is_empty() {
-            None
-        } else {
-            super::mem::replace(self.front.as_mut().unwrap(), |front| {
-                let kv = front.next_kv().ok().unwrap();
-                let result = f(&kv);
-                (kv.next_leaf_edge(), Some(result))
-            })
-        }
-    }
-
-    /// If possible, extract some result from the preceding KV and move to the edge beyond it.
-    fn perform_next_back_checked<F, R>(&mut self, f: F) -> Option<R>
-    where
-        F: Fn(
-            &Handle<
-                NodeRef<BorrowType, K, V, marker::LeafOrInternal>,
-                marker::KV,
-            >,
-        ) -> R,
-    {
-        if self.is_empty() {
-            None
-        } else {
-            super::mem::replace(self.back.as_mut().unwrap(), |back| {
-                let kv = back.next_back_kv().ok().unwrap();
-                let result = f(&kv);
-                (kv.next_back_leaf_edge(), Some(result))
-            })
-        }
-    }
-}
+use core::{borrow::Borrow, hint, ptr};
 
 enum LazyLeafHandle<BorrowType, K, V> {
     Root(NodeRef<BorrowType, K, V, marker::LeafOrInternal>), // not yet descended
@@ -285,68 +175,6 @@ impl<BorrowType: marker::BorrowType, K, V> LazyLeafRange<BorrowType, K, V> {
     }
 }
 
-impl<BorrowType: marker::BorrowType, K, V>
-    NodeRef<BorrowType, K, V, marker::LeafOrInternal>
-{
-    /// Finds the distinct leaf edges delimiting a specified range in a tree.
-    ///
-    /// If such distinct edges exist, returns them in ascending order, meaning
-    /// that a non-zero number of calls to `next_unchecked` on the `front` of
-    /// the result and/or calls to `next_back_unchecked` on the `back` of the
-    /// result will eventually reach the same edge.
-    ///
-    /// If there are no such edges, i.e., if the tree contains no key within
-    /// the range, returns an empty `front` and `back`.
-    ///
-    /// # Safety
-    /// Unless `BorrowType` is `Immut`, do not use the handles to visit the same
-    /// KV twice.
-    unsafe fn find_leaf_edges_spanning_range<Q: ?Sized, R>(
-        self,
-        range: R,
-    ) -> LeafRange<BorrowType, K, V>
-    where
-        Q: Ord,
-        K: Borrow<Q>,
-        R: RangeBounds<Q>,
-    {
-        match self.search_tree_for_bifurcation(&range) {
-            Err(_) => LeafRange::none(),
-            Ok((
-                node,
-                lower_edge_idx,
-                upper_edge_idx,
-                mut lower_child_bound,
-                mut upper_child_bound,
-            )) => {
-                // ignore-tidy-undocumented-unsafe
-                let mut lower_edge = unsafe {
-                    Handle::new_edge(ptr::read(&node), lower_edge_idx)
-                };
-                // ignore-tidy-undocumented-unsafe
-                let mut upper_edge =
-                    unsafe { Handle::new_edge(node, upper_edge_idx) };
-                loop {
-                    match (lower_edge.force(), upper_edge.force()) {
-                        (Leaf(f), Leaf(b)) => {
-                            return LeafRange { front: Some(f), back: Some(b) };
-                        }
-                        (Internal(f), Internal(b)) => {
-                            (lower_edge, lower_child_bound) = f
-                                .descend()
-                                .find_lower_bound_edge(lower_child_bound);
-                            (upper_edge, upper_child_bound) = b
-                                .descend()
-                                .find_upper_bound_edge(upper_child_bound);
-                        }
-                        _ => unreachable!("BTreeMap has different depths"),
-                    }
-                }
-            }
-        }
-    }
-}
-
 fn full_range<BorrowType: marker::BorrowType, K, V>(
     root1: NodeRef<BorrowType, K, V, marker::LeafOrInternal>,
     root2: NodeRef<BorrowType, K, V, marker::LeafOrInternal>,
@@ -360,23 +188,6 @@ fn full_range<BorrowType: marker::BorrowType, K, V>(
 impl<'a, K: 'a, V: 'a>
     NodeRef<marker::Immut<'a>, K, V, marker::LeafOrInternal>
 {
-    /// Finds the pair of leaf edges delimiting a specific range in a tree.
-    ///
-    /// The result is meaningful only if the tree is ordered by key, like the tree
-    /// in a `BTreeMap` is.
-    pub(super) fn range_search<Q, R>(
-        self,
-        range: R,
-    ) -> LeafRange<marker::Immut<'a>, K, V>
-    where
-        Q: ?Sized + Ord,
-        K: Borrow<Q>,
-        R: RangeBounds<Q>,
-    {
-        // SAFETY: our borrow type is immutable.
-        unsafe { self.find_leaf_edges_spanning_range(range) }
-    }
-
     /// Finds the pair of leaf edges delimiting an entire tree.
     pub(super) fn full_range(self) -> LazyLeafRange<marker::Immut<'a>, K, V> {
         full_range(self, self)
@@ -386,28 +197,6 @@ impl<'a, K: 'a, V: 'a>
 impl<'a, K: 'a, V: 'a>
     NodeRef<marker::ValMut<'a>, K, V, marker::LeafOrInternal>
 {
-    /// Splits a unique reference into a pair of leaf edges delimiting a specified range.
-    /// The result are non-unique references allowing (some) mutation, which must be used
-    /// carefully.
-    ///
-    /// The result is meaningful only if the tree is ordered by key, like the tree
-    /// in a `BTreeMap` is.
-    ///
-    /// # Safety
-    /// Do not use the duplicate handles to visit the same KV twice.
-    pub(super) fn range_search<Q, R>(
-        self,
-        range: R,
-    ) -> LeafRange<marker::ValMut<'a>, K, V>
-    where
-        Q: ?Sized + Ord,
-        K: Borrow<Q>,
-        R: RangeBounds<Q>,
-    {
-        // ignore-tidy-undocumented-unsafe
-        unsafe { self.find_leaf_edges_spanning_range(range) }
-    }
-
     /// Splits a unique reference into a pair of leaf edges delimiting the full range of the tree.
     /// The results are non-unique references allowing mutation (of values only), so must be used
     /// with care.
@@ -470,31 +259,6 @@ impl<BorrowType: marker::BorrowType, K, V>
                 Ok(kv) => return Ok(kv),
                 Err(last_edge) => match last_edge.into_node().ascend() {
                     Ok(parent_edge) => parent_edge.forget_node_type(),
-                    Err(root) => return Err(root),
-                },
-            }
-        }
-    }
-}
-
-impl<BorrowType: marker::BorrowType, K, V>
-    Handle<NodeRef<BorrowType, K, V, marker::Internal>, marker::Edge>
-{
-    /// Given an internal edge handle, returns [`Result::Ok`] with a handle to the neighboring KV
-    /// on the right side, which is either in the same internal node or in an ancestor node.
-    /// If the internal edge is the last one in the tree, returns [`Result::Err`] with the root node.
-    fn next_kv(
-        self,
-    ) -> Result<
-        Handle<NodeRef<BorrowType, K, V, marker::Internal>, marker::KV>,
-        NodeRef<BorrowType, K, V, marker::Internal>,
-    > {
-        let mut edge = self;
-        loop {
-            edge = match edge.right_kv() {
-                Ok(internal_kv) => return Ok(internal_kv),
-                Err(last_edge) => match last_edge.into_node().ascend() {
-                    Ok(parent_edge) => parent_edge,
                     Err(root) => return Err(root),
                 },
             }
@@ -762,61 +526,6 @@ impl<BorrowType: marker::BorrowType, K, V>
     }
 }
 
-pub(super) enum Position<BorrowType, K, V> {
-    Leaf(NodeRef<BorrowType, K, V, marker::Leaf>),
-    Internal(NodeRef<BorrowType, K, V, marker::Internal>),
-    InternalKV,
-}
-
-impl<'a, K: 'a, V: 'a>
-    NodeRef<marker::Immut<'a>, K, V, marker::LeafOrInternal>
-{
-    /// Visits leaf nodes and internal KVs in order of ascending keys, and also
-    /// visits internal nodes as a whole in a depth first order, meaning that
-    /// internal nodes precede their individual KVs and their child nodes.
-    pub(super) fn visit_nodes_in_order<F>(self, mut visit: F)
-    where
-        F: FnMut(Position<marker::Immut<'a>, K, V>),
-    {
-        match self.force() {
-            Leaf(leaf) => visit(Position::Leaf(leaf)),
-            Internal(internal) => {
-                visit(Position::Internal(internal));
-                let mut edge = internal.first_edge();
-                loop {
-                    edge = match edge.descend().force() {
-                        Leaf(leaf) => {
-                            visit(Position::Leaf(leaf));
-                            match edge.next_kv() {
-                                Ok(kv) => {
-                                    visit(Position::InternalKV);
-                                    kv.right_edge()
-                                }
-                                Err(_) => return,
-                            }
-                        }
-                        Internal(internal) => {
-                            visit(Position::Internal(internal));
-                            internal.first_edge()
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /// Calculates the number of elements in a (sub)tree.
-    pub(super) fn calc_length(self) -> usize {
-        let mut result = 0;
-        self.visit_nodes_in_order(|pos| match pos {
-            Position::Leaf(node) => result += node.len(),
-            Position::Internal(node) => result += node.len(),
-            Position::InternalKV => (),
-        });
-        result
-    }
-}
-
 impl<BorrowType: marker::BorrowType, K, V>
     Handle<NodeRef<BorrowType, K, V, marker::LeafOrInternal>, marker::KV>
 {
@@ -872,26 +581,86 @@ impl<BorrowType: marker::BorrowType, K, V>
             }
         }
     }
+}
 
-    /// Returns the leaf edge corresponding to the last point at which the
-    /// given bound is true.
-    pub(super) fn upper_bound<Q: ?Sized>(
-        self,
-        mut bound: SearchBound<&Q>,
-    ) -> Handle<NodeRef<BorrowType, K, V, marker::Leaf>, marker::Edge>
+#[cfg(test)]
+pub(super) enum Position<BorrowType, K, V> {
+    Leaf(NodeRef<BorrowType, K, V, marker::Leaf>),
+    Internal(NodeRef<BorrowType, K, V, marker::Internal>),
+    InternalKV,
+}
+
+#[cfg(test)]
+impl<'a, K: 'a, V: 'a>
+    NodeRef<marker::Immut<'a>, K, V, marker::LeafOrInternal>
+{
+    /// Visits leaf nodes and internal KVs in order of ascending keys, and also
+    /// visits internal nodes as a whole in a depth first order, meaning that
+    /// internal nodes precede their individual KVs and their child nodes.
+    pub(super) fn visit_nodes_in_order<F>(self, mut visit: F)
     where
-        Q: Ord,
-        K: Borrow<Q>,
+        F: FnMut(Position<marker::Immut<'a>, K, V>),
     {
-        let mut node = self;
-        loop {
-            let (edge, new_bound) = node.find_upper_bound_edge(bound);
-            match edge.force() {
-                Leaf(edge) => return edge,
-                Internal(edge) => {
-                    node = edge.descend();
-                    bound = new_bound;
+        match self.force() {
+            Leaf(leaf) => visit(Position::Leaf(leaf)),
+            Internal(internal) => {
+                visit(Position::Internal(internal));
+                let mut edge = internal.first_edge();
+                loop {
+                    edge = match edge.descend().force() {
+                        Leaf(leaf) => {
+                            visit(Position::Leaf(leaf));
+                            match edge.next_kv() {
+                                Ok(kv) => {
+                                    visit(Position::InternalKV);
+                                    kv.right_edge()
+                                }
+                                Err(_) => return,
+                            }
+                        }
+                        Internal(internal) => {
+                            visit(Position::Internal(internal));
+                            internal.first_edge()
+                        }
+                    }
                 }
+            }
+        }
+    }
+
+    /// Calculates the number of elements in a (sub)tree.
+    pub(super) fn calc_length(self) -> usize {
+        let mut result = 0;
+        self.visit_nodes_in_order(|pos| match pos {
+            Position::Leaf(node) => result += node.len(),
+            Position::Internal(node) => result += node.len(),
+            Position::InternalKV => (),
+        });
+        result
+    }
+}
+
+#[cfg(test)]
+impl<BorrowType: marker::BorrowType, K, V>
+    Handle<NodeRef<BorrowType, K, V, marker::Internal>, marker::Edge>
+{
+    /// Given an internal edge handle, returns [`Result::Ok`] with a handle to the neighboring KV
+    /// on the right side, which is either in the same internal node or in an ancestor node.
+    /// If the internal edge is the last one in the tree, returns [`Result::Err`] with the root node.
+    fn next_kv(
+        self,
+    ) -> Result<
+        Handle<NodeRef<BorrowType, K, V, marker::Internal>, marker::KV>,
+        NodeRef<BorrowType, K, V, marker::Internal>,
+    > {
+        let mut edge = self;
+        loop {
+            edge = match edge.right_kv() {
+                Ok(internal_kv) => return Ok(internal_kv),
+                Err(last_edge) => match last_edge.into_node().ascend() {
+                    Ok(parent_edge) => parent_edge,
+                    Err(root) => return Err(root),
+                },
             }
         }
     }

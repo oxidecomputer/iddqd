@@ -314,6 +314,16 @@ impl<'a, K, V> NodeRef<marker::Mut<'a>, K, V, marker::Internal> {
 }
 
 impl<BorrowType, K, V, Type> NodeRef<BorrowType, K, V, Type> {
+    /// Returns the number of levels that the node and leaves are apart. Zero
+    /// height means the node is a leaf itself. If you picture trees with the
+    /// root on top, the number says at which elevation the node appears.
+    /// If you picture trees with leaves on top, the number says how high
+    /// the tree extends above the node.
+    #[cfg(test)]
+    pub(super) fn height(&self) -> usize {
+        self.height
+    }
+
     /// Finds the length of the node. This is the number of keys or values.
     /// The number of edges is `len() + 1`.
     /// Note that, despite being safe, calling this function can have the side effect
@@ -322,15 +332,6 @@ impl<BorrowType, K, V, Type> NodeRef<BorrowType, K, V, Type> {
         // SAFETY: We only access the `len` field here. If BorrowType is marker::ValMut,
         // there might be outstanding mutable references to values that we must not invalidate.
         unsafe { usize::from((*Self::as_leaf_ptr(self)).len) }
-    }
-
-    /// Returns the number of levels that the node and leaves are apart. Zero
-    /// height means the node is a leaf itself. If you picture trees with the
-    /// root on top, the number says at which elevation the node appears.
-    /// If you picture trees with leaves on top, the number says how high
-    /// the tree extends above the node.
-    pub(super) fn height(&self) -> usize {
-        self.height
     }
 
     /// Temporarily takes out another, immutable reference to the same node.
@@ -397,22 +398,6 @@ impl<BorrowType: marker::BorrowType, K, V, Type>
         let len = self.len();
         // ignore-tidy-undocumented-unsafe
         unsafe { Handle::new_edge(self, len) }
-    }
-
-    /// Note that `self` must be nonempty.
-    pub(super) fn first_kv(self) -> Handle<Self, marker::KV> {
-        let len = self.len();
-        assert!(len > 0);
-        // ignore-tidy-undocumented-unsafe
-        unsafe { Handle::new_kv(self, 0) }
-    }
-
-    /// Note that `self` must be nonempty.
-    pub(super) fn last_kv(self) -> Handle<Self, marker::KV> {
-        let len = self.len();
-        assert!(len > 0);
-        // ignore-tidy-undocumented-unsafe
-        unsafe { Handle::new_kv(self, len - 1) }
     }
 }
 
@@ -1365,28 +1350,11 @@ impl<'a, K: 'a, V: 'a, NodeType>
 impl<'a, K: 'a, V: 'a, NodeType>
     Handle<NodeRef<marker::Mut<'a>, K, V, NodeType>, marker::KV>
 {
-    pub(super) fn key_mut(&mut self) -> &mut K {
-        // ignore-tidy-undocumented-unsafe
-        unsafe { self.node.key_area_mut(self.idx).assume_init_mut() }
-    }
-
     pub(super) fn into_val_mut(self) -> &'a mut V {
         debug_assert!(self.idx < self.node.len());
         let leaf = self.node.into_leaf_mut();
         // ignore-tidy-undocumented-unsafe
         unsafe { leaf.vals.get_unchecked_mut(self.idx).assume_init_mut() }
-    }
-
-    pub(super) fn into_kv_mut(self) -> (&'a mut K, &'a mut V) {
-        debug_assert!(self.idx < self.node.len());
-        let leaf = self.node.into_leaf_mut();
-        // ignore-tidy-undocumented-unsafe
-        let k =
-            unsafe { leaf.keys.get_unchecked_mut(self.idx).assume_init_mut() };
-        // ignore-tidy-undocumented-unsafe
-        let v =
-            unsafe { leaf.vals.get_unchecked_mut(self.idx).assume_init_mut() };
-        (k, v)
     }
 }
 
@@ -1583,22 +1551,6 @@ pub(super) struct BalancingContext<'a, K, V> {
     right_child: NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>,
 }
 
-impl<'a, K, V>
-    Handle<NodeRef<marker::Mut<'a>, K, V, marker::Internal>, marker::KV>
-{
-    pub(super) fn consider_for_balancing(self) -> BalancingContext<'a, K, V> {
-        // ignore-tidy-undocumented-unsafe
-        let self1 = unsafe { ptr::read(&self) };
-        // ignore-tidy-undocumented-unsafe
-        let self2 = unsafe { ptr::read(&self) };
-        BalancingContext {
-            parent: self,
-            left_child: self1.left_edge().descend(),
-            right_child: self2.right_edge().descend(),
-        }
-    }
-}
-
 impl<'a, K, V> NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal> {
     /// Chooses a balancing context involving the node as a child, thus between
     /// the KV immediately to the left or to the right in the parent node.
@@ -1650,18 +1602,6 @@ impl<'a, K, V> BalancingContext<'a, K, V> {
 
     pub(super) fn right_child_len(&self) -> usize {
         self.right_child.len()
-    }
-
-    pub(super) fn into_left_child(
-        self,
-    ) -> NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal> {
-        self.left_child
-    }
-
-    pub(super) fn into_right_child(
-        self,
-    ) -> NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal> {
-        self.right_child
     }
 
     /// Returns whether merging is possible, i.e., whether there is enough room
@@ -2054,62 +1994,6 @@ impl<'a, K, V, Type>
         // ignore-tidy-undocumented-unsafe
         let node = unsafe { self.node.cast_to_leaf_unchecked() };
         Handle { node, idx: self.idx, _marker: PhantomData }
-    }
-}
-
-impl<'a, K, V>
-    Handle<NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>, marker::Edge>
-{
-    /// Move the suffix after `self` from one node to another one. `right` must be empty.
-    /// The first edge of `right` remains unchanged.
-    pub(super) fn move_suffix(
-        &mut self,
-        right: &mut NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>,
-    ) {
-        // ignore-tidy-undocumented-unsafe
-        unsafe {
-            let new_left_len = self.idx;
-            let mut left_node = self.reborrow_mut().into_node();
-            let old_left_len = left_node.len();
-
-            let new_right_len = old_left_len - new_left_len;
-            let mut right_node = right.reborrow_mut();
-
-            assert!(right_node.len() == 0);
-            assert!(left_node.height == right_node.height);
-
-            if new_right_len > 0 {
-                *left_node.len_mut() = new_left_len as u16;
-                *right_node.len_mut() = new_right_len as u16;
-
-                move_to_slice(
-                    left_node.key_area_mut(new_left_len..old_left_len),
-                    right_node.key_area_mut(..new_right_len),
-                );
-                move_to_slice(
-                    left_node.val_area_mut(new_left_len..old_left_len),
-                    right_node.val_area_mut(..new_right_len),
-                );
-                match (left_node.force(), right_node.force()) {
-                    (
-                        ForceResult::Internal(mut left),
-                        ForceResult::Internal(mut right),
-                    ) => {
-                        move_to_slice(
-                            left.edge_area_mut(
-                                new_left_len + 1..old_left_len + 1,
-                            ),
-                            right.edge_area_mut(1..new_right_len + 1),
-                        );
-                        right.correct_childrens_parent_links(
-                            1..new_right_len + 1,
-                        );
-                    }
-                    (ForceResult::Leaf(_), ForceResult::Leaf(_)) => {}
-                    _ => unreachable!(),
-                }
-            }
-        }
     }
 }
 

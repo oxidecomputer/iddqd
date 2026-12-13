@@ -6,19 +6,17 @@ use super::{
     BTreeMap,
 };
 use crate::alloc::{AllocatorClone, Global};
-use Entry::*;
 use core::{
     fmt::{self, Debug},
     marker::PhantomData,
-    mem,
 };
 
 /// A view into a single entry in a map, which may either be vacant or occupied.
 ///
-/// This `enum` is constructed from the [`entry`] method on [`BTreeMap`].
+/// This `enum` is constructed from the [`entry_by`] method on [`BTreeMap`].
 ///
-/// [`entry`]: BTreeMap::entry
-pub enum Entry<'a, K: 'a, V: 'a, A: AllocatorClone = Global> {
+/// [`entry_by`]: BTreeMap::entry_by
+pub(crate) enum Entry<'a, K: 'a, V: 'a, A: AllocatorClone = Global> {
     /// A vacant entry.
     Vacant(VacantEntry<'a, K, V, A>),
 
@@ -26,18 +24,8 @@ pub enum Entry<'a, K: 'a, V: 'a, A: AllocatorClone = Global> {
     Occupied(OccupiedEntry<'a, K, V, A>),
 }
 
-impl<K: Debug + Ord, V: Debug, A: AllocatorClone> Debug for Entry<'_, K, V, A> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match *self {
-            Vacant(ref v) => f.debug_tuple("Entry").field(v).finish(),
-            Occupied(ref o) => f.debug_tuple("Entry").field(o).finish(),
-        }
-    }
-}
-
 /// A view into a vacant entry in a `BTreeMap`.
-/// It is part of the [`Entry`] enum.
-pub struct VacantEntry<'a, K, V, A: AllocatorClone = Global> {
+pub(crate) struct VacantEntry<'a, K, V, A: AllocatorClone = Global> {
     pub(super) key: K,
     /// `None` for a (empty) map without root
     pub(super) handle: Option<
@@ -52,15 +40,14 @@ pub struct VacantEntry<'a, K, V, A: AllocatorClone = Global> {
     pub(super) _marker: PhantomData<&'a mut (K, V)>,
 }
 
-impl<K: Debug + Ord, V, A: AllocatorClone> Debug for VacantEntry<'_, K, V, A> {
+impl<K: Debug, V, A: AllocatorClone> Debug for VacantEntry<'_, K, V, A> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_tuple("VacantEntry").field(self.key()).finish()
     }
 }
 
 /// A view into an occupied entry in a `BTreeMap`.
-/// It is part of the [`Entry`] enum.
-pub struct OccupiedEntry<'a, K, V, A: AllocatorClone = Global> {
+pub(crate) struct OccupiedEntry<'a, K, V, A: AllocatorClone = Global> {
     pub(super) handle: Handle<
         NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>,
         marker::KV,
@@ -74,7 +61,7 @@ pub struct OccupiedEntry<'a, K, V, A: AllocatorClone = Global> {
     pub(super) _marker: PhantomData<&'a mut (K, V)>,
 }
 
-impl<K: Debug + Ord, V: Debug, A: AllocatorClone> Debug
+impl<K: Debug, V: Debug, A: AllocatorClone> Debug
     for OccupiedEntry<'_, K, V, A>
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -85,337 +72,25 @@ impl<K: Debug + Ord, V: Debug, A: AllocatorClone> Debug
     }
 }
 
-/// The error returned by [`try_insert`](BTreeMap::try_insert) when the key already exists.
-///
-/// Contains the occupied entry, key, and the value that was not inserted.
-#[non_exhaustive]
-pub struct OccupiedError<'a, K: 'a, V: 'a, A: AllocatorClone = Global> {
-    /// The entry in the map that was already occupied.
-    pub entry: OccupiedEntry<'a, K, V, A>,
-    /// The key which was not inserted, because the entry was already occupied.
-    pub key: K,
-    /// The value which was not inserted, because the entry was already occupied.
-    pub value: V,
-}
-
-impl<K: Debug + Ord, V: Debug, A: AllocatorClone> Debug
-    for OccupiedError<'_, K, V, A>
-{
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("OccupiedError")
-            .field("key", self.entry.key())
-            .field("uninserted_key", &self.key)
-            .field("old_value", self.entry.get())
-            .field("new_value", &self.value)
-            .finish()
-    }
-}
-
-impl<'a, K: Ord, V, A: AllocatorClone> Entry<'a, K, V, A> {
-    /// Ensures a value is in the entry by inserting the default if empty, and returns
-    /// a mutable reference to the value in the entry.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use iddqd_btree::BTreeMap;
-    ///
-    /// let mut map: BTreeMap<&str, usize> = BTreeMap::new();
-    /// map.entry("poneyland").or_insert(12);
-    ///
-    /// assert_eq!(map["poneyland"], 12);
-    /// ```
-    pub fn or_insert(self, default: V) -> &'a mut V {
-        match self {
-            Occupied(entry) => entry.into_mut(),
-            Vacant(entry) => entry.insert(default),
-        }
-    }
-
-    /// Ensures a value is in the entry by inserting the result of the default function if empty,
-    /// and returns a mutable reference to the value in the entry.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use iddqd_btree::BTreeMap;
-    ///
-    /// let mut map: BTreeMap<&str, String> = BTreeMap::new();
-    /// let s = "hoho".to_string();
-    ///
-    /// map.entry("poneyland").or_insert_with(|| s);
-    ///
-    /// assert_eq!(map["poneyland"], "hoho".to_string());
-    /// ```
-    pub fn or_insert_with<F: FnOnce() -> V>(self, default: F) -> &'a mut V {
-        self.or_try_insert_with(|| {
-            Result::<_, core::convert::Infallible>::Ok(default())
-        })
-        .unwrap()
-    }
-
-    /// Ensures a value is in the entry by inserting the result of a fallible default function
-    /// if empty, and returns a mutable reference to the value in the entry.
-    ///
-    /// This method works identically to [`or_insert_with`] except that the default function
-    /// should return a `Result` and, in the case of an error, the error is propagated.
-    ///
-    /// [`or_insert_with`]: Self::or_insert_with
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # fn main() -> Result<(), std::num::ParseIntError> {
-    /// use iddqd_btree::BTreeMap;
-    ///
-    /// let mut map: BTreeMap<&str, usize> = BTreeMap::new();
-    /// let value = "42";
-    ///
-    /// map.entry("poneyland").or_try_insert_with(|| value.parse())?;
-    ///
-    /// assert_eq!(map["poneyland"], 42);
-    /// # Ok(())
-    /// # }
-    /// ```
-    #[inline]
-    pub fn or_try_insert_with<F: FnOnce() -> Result<V, E>, E>(
-        self,
-        default: F,
-    ) -> Result<&'a mut V, E> {
-        match self {
-            Occupied(entry) => Ok(entry.into_mut()),
-            Vacant(entry) => Ok(entry.insert(default()?)),
-        }
-    }
-
-    /// Ensures a value is in the entry by inserting, if empty, the result of the default function.
-    ///
-    /// This method allows for generating key-derived values for insertion by providing the default
-    /// function a reference to the key that was moved during the `.entry(key)` method call.
-    ///
-    /// The reference to the moved key is provided so that cloning or copying the key is
-    /// unnecessary, unlike with `.or_insert_with(|| ... )`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use iddqd_btree::BTreeMap;
-    ///
-    /// let mut map: BTreeMap<&str, usize> = BTreeMap::new();
-    ///
-    /// map.entry("poneyland").or_insert_with_key(|key| key.chars().count());
-    ///
-    /// assert_eq!(map["poneyland"], 9);
-    /// ```
-    #[inline]
-    pub fn or_insert_with_key<F: FnOnce(&K) -> V>(
-        self,
-        default: F,
-    ) -> &'a mut V {
-        self.or_try_insert_with_key(|k| {
-            Result::<_, core::convert::Infallible>::Ok(default(k))
-        })
-        .unwrap_or_else(|e| match e {})
-    }
-
-    /// Ensures a value is in the entry by inserting, if empty, the result of the default function.
-    /// This method allows for generating key-derived values for insertion by providing the default
-    /// function a reference to the key that was moved during the `entry(key)` method call.
-    ///
-    /// This method works identically to [`or_insert_with_key`] except that the default function
-    /// should return a `Result` and, in the case of an error, the error is propagated.
-    ///
-    /// [`or_insert_with_key`]: Self::or_insert_with_key
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # fn main() -> Result<(), std::num::ParseIntError> {
-    /// use iddqd_btree::BTreeMap;
-    ///
-    /// let mut map: BTreeMap<&str, usize> = BTreeMap::new();
-    ///
-    /// map.entry("42").or_try_insert_with_key(|key| key.parse())?;
-    ///
-    /// assert_eq!(map["42"], 42);
-    /// # Ok(())
-    /// # }
-    /// ```
-    #[inline]
-    pub fn or_try_insert_with_key<F: FnOnce(&K) -> Result<V, E>, E>(
-        self,
-        default: F,
-    ) -> Result<&'a mut V, E> {
-        match self {
-            Occupied(entry) => Ok(entry.into_mut()),
-            Vacant(entry) => {
-                let value = default(entry.key())?;
-                Ok(entry.insert(value))
-            }
-        }
-    }
-
-    /// Returns a reference to this entry's key.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use iddqd_btree::BTreeMap;
-    ///
-    /// let mut map: BTreeMap<&str, usize> = BTreeMap::new();
-    /// assert_eq!(map.entry("poneyland").key(), &"poneyland");
-    /// ```
-    pub fn key(&self) -> &K {
-        match *self {
-            Occupied(ref entry) => entry.key(),
-            Vacant(ref entry) => entry.key(),
-        }
-    }
-
-    /// Provides in-place mutable access to an occupied entry before any
-    /// potential inserts into the map.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use iddqd_btree::BTreeMap;
-    ///
-    /// let mut map: BTreeMap<&str, usize> = BTreeMap::new();
-    ///
-    /// map.entry("poneyland").and_modify(|e| *e += 1).or_insert(42);
-    /// assert_eq!(map["poneyland"], 42);
-    ///
-    /// map.entry("poneyland").and_modify(|e| *e += 1).or_insert(42);
-    /// assert_eq!(map["poneyland"], 43);
-    /// ```
-    pub fn and_modify<F>(self, f: F) -> Self
-    where
-        F: FnOnce(&mut V),
-    {
-        match self {
-            Occupied(mut entry) => {
-                f(entry.get_mut());
-                Occupied(entry)
-            }
-            Vacant(entry) => Vacant(entry),
-        }
-    }
-
-    /// Sets the value of the entry, and returns an `OccupiedEntry`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use iddqd_btree::BTreeMap;
-    ///
-    /// let mut map: BTreeMap<&str, String> = BTreeMap::new();
-    /// let entry = map.entry("poneyland").insert_entry("hoho".to_string());
-    ///
-    /// assert_eq!(entry.key(), &"poneyland");
-    /// ```
-    #[inline]
-    pub fn insert_entry(self, value: V) -> OccupiedEntry<'a, K, V, A> {
-        match self {
-            Occupied(mut entry) => {
-                entry.insert(value);
-                entry
-            }
-            Vacant(entry) => entry.insert_entry(value),
-        }
-    }
-}
-
-impl<'a, K: Ord, V: Default, A: AllocatorClone> Entry<'a, K, V, A> {
-    /// Ensures a value is in the entry by inserting the default value if empty,
-    /// and returns a mutable reference to the value in the entry.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use iddqd_btree::BTreeMap;
-    ///
-    /// let mut map: BTreeMap<&str, Option<usize>> = BTreeMap::new();
-    /// map.entry("poneyland").or_default();
-    ///
-    /// assert_eq!(map["poneyland"], None);
-    /// ```
-    pub fn or_default(self) -> &'a mut V {
-        match self {
-            Occupied(entry) => entry.into_mut(),
-            Vacant(entry) => entry.insert(Default::default()),
-        }
-    }
-}
-
-impl<'a, K: Ord, V, A: AllocatorClone> VacantEntry<'a, K, V, A> {
+impl<'a, K, V, A: AllocatorClone> VacantEntry<'a, K, V, A> {
     /// Gets a reference to the key that would be used when inserting a value
     /// through the VacantEntry.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use iddqd_btree::BTreeMap;
-    ///
-    /// let mut map: BTreeMap<&str, usize> = BTreeMap::new();
-    /// assert_eq!(map.entry("poneyland").key(), &"poneyland");
-    /// ```
-    pub fn key(&self) -> &K {
+    pub(crate) fn key(&self) -> &K {
         &self.key
-    }
-
-    /// Take ownership of the key.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use iddqd_btree::{BTreeMap, btree_map::Entry};
-    ///
-    /// let mut map: BTreeMap<&str, usize> = BTreeMap::new();
-    ///
-    /// if let Entry::Vacant(v) = map.entry("poneyland") {
-    ///     v.into_key();
-    /// }
-    /// ```
-    pub fn into_key(self) -> K {
-        self.key
     }
 
     /// Sets the value of the entry with the `VacantEntry`'s key,
     /// and returns a mutable reference to it.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use iddqd_btree::{BTreeMap, btree_map::Entry};
-    ///
-    /// let mut map: BTreeMap<&str, u32> = BTreeMap::new();
-    ///
-    /// if let Entry::Vacant(o) = map.entry("poneyland") {
-    ///     o.insert(37);
-    /// }
-    /// assert_eq!(map["poneyland"], 37);
-    /// ```
-    pub fn insert(self, value: V) -> &'a mut V {
+    pub(crate) fn insert(self, value: V) -> &'a mut V {
         self.insert_entry(value).into_mut()
     }
 
     /// Sets the value of the entry with the `VacantEntry`'s key,
     /// and returns an `OccupiedEntry`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use iddqd_btree::{BTreeMap, btree_map::Entry};
-    ///
-    /// let mut map: BTreeMap<&str, u32> = BTreeMap::new();
-    ///
-    /// if let Entry::Vacant(o) = map.entry("poneyland") {
-    ///     let entry = o.insert_entry(37);
-    ///     assert_eq!(entry.get(), &37);
-    /// }
-    /// assert_eq!(map["poneyland"], 37);
-    /// ```
-    pub fn insert_entry(mut self, value: V) -> OccupiedEntry<'a, K, V, A> {
+    pub(crate) fn insert_entry(
+        mut self,
+        value: V,
+    ) -> OccupiedEntry<'a, K, V, A> {
         let handle = match self.handle {
             None => {
                 // SAFETY: There is no tree yet so no reference to it exists.
@@ -458,66 +133,16 @@ impl<'a, K: Ord, V, A: AllocatorClone> VacantEntry<'a, K, V, A> {
     }
 }
 
-impl<'a, K: Ord, V, A: AllocatorClone> OccupiedEntry<'a, K, V, A> {
+impl<'a, K, V, A: AllocatorClone> OccupiedEntry<'a, K, V, A> {
     /// Gets a reference to the key in the entry.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use iddqd_btree::BTreeMap;
-    ///
-    /// let mut map: BTreeMap<&str, usize> = BTreeMap::new();
-    /// map.entry("poneyland").or_insert(12);
-    /// assert_eq!(map.entry("poneyland").key(), &"poneyland");
-    /// ```
     #[must_use]
-    pub fn key(&self) -> &K {
+    pub(crate) fn key(&self) -> &K {
         self.handle.reborrow().into_kv().0
     }
 
-    /// Converts the entry into a reference to its key.
-    pub(crate) fn into_key(self) -> &'a K {
-        self.handle.into_kv_mut().0
-    }
-
-    /// Take ownership of the key and value from the map.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use iddqd_btree::{BTreeMap, btree_map::Entry};
-    ///
-    /// let mut map: BTreeMap<&str, usize> = BTreeMap::new();
-    /// map.entry("poneyland").or_insert(12);
-    ///
-    /// if let Entry::Occupied(o) = map.entry("poneyland") {
-    ///     // We delete the entry from the map.
-    ///     o.remove_entry();
-    /// }
-    ///
-    /// // If now try to get the value, it will panic:
-    /// // println!("{}", map["poneyland"]);
-    /// ```
-    pub fn remove_entry(self) -> (K, V) {
-        self.remove_kv()
-    }
-
     /// Gets a reference to the value in the entry.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use iddqd_btree::{BTreeMap, btree_map::Entry};
-    ///
-    /// let mut map: BTreeMap<&str, usize> = BTreeMap::new();
-    /// map.entry("poneyland").or_insert(12);
-    ///
-    /// if let Entry::Occupied(o) = map.entry("poneyland") {
-    ///     assert_eq!(o.get(), &12);
-    /// }
-    /// ```
     #[must_use]
-    pub fn get(&self) -> &V {
+    pub(crate) fn get(&self) -> &V {
         self.handle.reborrow().into_kv().1
     }
 
@@ -527,26 +152,7 @@ impl<'a, K: Ord, V, A: AllocatorClone> OccupiedEntry<'a, K, V, A> {
     /// destruction of the `Entry` value, see [`into_mut`].
     ///
     /// [`into_mut`]: OccupiedEntry::into_mut
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use iddqd_btree::{BTreeMap, btree_map::Entry};
-    ///
-    /// let mut map: BTreeMap<&str, usize> = BTreeMap::new();
-    /// map.entry("poneyland").or_insert(12);
-    ///
-    /// assert_eq!(map["poneyland"], 12);
-    /// if let Entry::Occupied(mut o) = map.entry("poneyland") {
-    ///     *o.get_mut() += 10;
-    ///     assert_eq!(*o.get(), 22);
-    ///
-    ///     // We can use the same Entry multiple times.
-    ///     *o.get_mut() += 2;
-    /// }
-    /// assert_eq!(map["poneyland"], 24);
-    /// ```
-    pub fn get_mut(&mut self) -> &mut V {
+    pub(crate) fn get_mut(&mut self) -> &mut V {
         self.handle.kv_mut().1
     }
 
@@ -555,63 +161,13 @@ impl<'a, K: Ord, V, A: AllocatorClone> OccupiedEntry<'a, K, V, A> {
     /// If you need multiple references to the `OccupiedEntry`, see [`get_mut`].
     ///
     /// [`get_mut`]: OccupiedEntry::get_mut
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use iddqd_btree::{BTreeMap, btree_map::Entry};
-    ///
-    /// let mut map: BTreeMap<&str, usize> = BTreeMap::new();
-    /// map.entry("poneyland").or_insert(12);
-    ///
-    /// assert_eq!(map["poneyland"], 12);
-    /// if let Entry::Occupied(o) = map.entry("poneyland") {
-    ///     *o.into_mut() += 10;
-    /// }
-    /// assert_eq!(map["poneyland"], 22);
-    /// ```
     #[must_use = "`self` will be dropped if the result is not used"]
-    pub fn into_mut(self) -> &'a mut V {
+    pub(crate) fn into_mut(self) -> &'a mut V {
         self.handle.into_val_mut()
     }
 
-    /// Sets the value of the entry with the `OccupiedEntry`'s key,
-    /// and returns the entry's old value.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use iddqd_btree::{BTreeMap, btree_map::Entry};
-    ///
-    /// let mut map: BTreeMap<&str, usize> = BTreeMap::new();
-    /// map.entry("poneyland").or_insert(12);
-    ///
-    /// if let Entry::Occupied(mut o) = map.entry("poneyland") {
-    ///     assert_eq!(o.insert(15), 12);
-    /// }
-    /// assert_eq!(map["poneyland"], 15);
-    /// ```
-    pub fn insert(&mut self, value: V) -> V {
-        mem::replace(self.get_mut(), value)
-    }
-
     /// Takes the value of the entry out of the map, and returns it.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use iddqd_btree::{BTreeMap, btree_map::Entry};
-    ///
-    /// let mut map: BTreeMap<&str, usize> = BTreeMap::new();
-    /// map.entry("poneyland").or_insert(12);
-    ///
-    /// if let Entry::Occupied(o) = map.entry("poneyland") {
-    ///     assert_eq!(o.remove(), 12);
-    /// }
-    /// // If we try to get "poneyland"'s value, it'll panic:
-    /// // println!("{}", map["poneyland"]);
-    /// ```
-    pub fn remove(self) -> V {
+    pub(crate) fn remove(self) -> V {
         self.remove_kv().1
     }
 
