@@ -22,14 +22,22 @@
 //!   `entry(key).insert_entry(...)` at steady state.
 //! * `retain/...` — pre-fill, then retain every other item. For `IdOrdMap`
 //!   this exercises the per-item key-change check on the `retain` path.
+//!
+//! # Large records
+//!
+//! `get_large/...`, `bulk_insert_large/...` and `iter_large/...` are variants
+//! of `get`, `bulk_insert`, and `iter` that store a 1 KiB inline payload per
+//! record (`RecordLarge*U32`) and sweep up to 1 M items. These expose costs
+//! that are invisible at the small-record sizes: chiefly the per-element
+//! memcpy when the backing storage reallocs.
 
 use criterion::{
     BatchSize, BenchmarkId, Criterion, criterion_group, criterion_main,
 };
 use iddqd::{DefaultHashBuilder, IdHashMap, IdOrdMap};
 use iddqd_benches::{
-    LARGE_RECORD_PAYLOAD, RecordBorrowedU32, RecordLargeBorrowedU32,
-    RecordLargeOwnedU32, RecordOwnedU32,
+    RecordBorrowedU32, RecordLargeBorrowedU32, RecordLargeOwnedU32,
+    RecordOwnedU32,
 };
 use iddqd_test_utils::test_item::{TestItem, TestKey1};
 use std::{
@@ -47,43 +55,31 @@ const GET_SIZES: &[usize] =
 /// Chosen to span cache-resident, L2/L3, and main-memory regimes.
 const SIZES: &[usize] = &[100, 10_000, 100_000];
 
-/// Number of remove + reinsert pairs per churn iteration.
-const CHURN_OPS: usize = 1_000;
-
 /// Size sweep for the `*_large` benchmarks, which have a ~1 KiB inline payload
 /// per record. The larger batch sizes are enough to blow past L3 cache on every
 /// consumer-class CPU, and exercise the realloc-and-memcpy cost that resizing
 /// the backing storage incurs on a populated map.
 const LARGE_SIZES: &[usize] = &[1_000, 10_000, 100_000, 1_000_000];
 
-fn record(i: u32) -> RecordOwnedU32 {
-    RecordOwnedU32 { index: i, data: String::new() }
-}
+/// Number of remove + reinsert pairs per churn iteration.
+const CHURN_OPS: usize = 1_000;
 
-fn record_borrowed(i: u32) -> RecordBorrowedU32 {
-    RecordBorrowedU32 { index: i, data: String::new() }
-}
-
-fn record_large(i: u32) -> RecordLargeOwnedU32 {
-    RecordLargeOwnedU32 { index: i, data: [0u8; LARGE_RECORD_PAYLOAD] }
-}
-
-fn record_large_borrowed(i: u32) -> RecordLargeBorrowedU32 {
-    RecordLargeBorrowedU32 { index: i, data: [0u8; LARGE_RECORD_PAYLOAD] }
-}
-
-// ---------- get ------------------------------------------------------------
+// ---------- get -------------------------------------------------------------
 
 /// Builds a map of size `N` via `build`, then measures `get` on the map across
 /// all iterations.
-fn bench_get<M>(
+fn bench_get<M, B, G>(
     c: &mut Criterion,
     name: &str,
-    build: impl Fn(usize) -> M,
-    get: impl Fn(&M),
-) {
+    sizes: &[usize],
+    build: B,
+    get: G,
+) where
+    B: Fn(usize) -> M,
+    G: Fn(&M),
+{
     let mut group = c.benchmark_group(name);
-    for &size in GET_SIZES {
+    for &size in sizes {
         group.bench_with_input(
             BenchmarkId::from_parameter(size),
             &size,
@@ -98,14 +94,15 @@ fn bench_get<M>(
     group.finish();
 }
 
-fn get_hash_map(c: &mut Criterion) {
+fn get_std_hash_map(c: &mut Criterion) {
     bench_get(
         c,
         "get/std_hash_map",
+        GET_SIZES,
         |n| {
             let mut m = HashMap::with_hasher(DefaultHashBuilder::default());
             for i in 0..n as u32 {
-                m.insert(i, record(i));
+                m.insert(i, RecordOwnedU32::new(i));
             }
             m
         },
@@ -115,14 +112,15 @@ fn get_hash_map(c: &mut Criterion) {
     );
 }
 
-fn get_btree_map(c: &mut Criterion) {
+fn get_std_btree_map(c: &mut Criterion) {
     bench_get(
         c,
         "get/std_btree_map",
+        GET_SIZES,
         |n| {
             let mut m = BTreeMap::new();
             for i in 0..n as u32 {
-                m.insert(i, record(i));
+                m.insert(i, RecordOwnedU32::new(i));
             }
             m
         },
@@ -136,10 +134,11 @@ fn get_id_hash_map_owned(c: &mut Criterion) {
     bench_get(
         c,
         "get/id_hash_map/owned",
+        GET_SIZES,
         |n| {
             let mut m = IdHashMap::new();
             for i in 0..n as u32 {
-                m.insert_overwrite(record(i));
+                m.insert_overwrite(RecordOwnedU32::new(i));
             }
             m
         },
@@ -153,10 +152,11 @@ fn get_id_hash_map_borrowed(c: &mut Criterion) {
     bench_get(
         c,
         "get/id_hash_map/borrowed",
+        GET_SIZES,
         |n| {
             let mut m = IdHashMap::new();
             for i in 0..n as u32 {
-                m.insert_overwrite(record_borrowed(i));
+                m.insert_overwrite(RecordBorrowedU32::new(i));
             }
             m
         },
@@ -170,10 +170,11 @@ fn get_id_ord_map_owned(c: &mut Criterion) {
     bench_get(
         c,
         "get/id_ord_map/owned",
+        GET_SIZES,
         |n| {
             let mut m = IdOrdMap::new();
             for i in 0..n as u32 {
-                m.insert_overwrite(record(i));
+                m.insert_overwrite(RecordOwnedU32::new(i));
             }
             m
         },
@@ -187,10 +188,11 @@ fn get_id_ord_map_borrowed(c: &mut Criterion) {
     bench_get(
         c,
         "get/id_ord_map/borrowed",
+        GET_SIZES,
         |n| {
             let mut m = IdOrdMap::new();
             for i in 0..n as u32 {
-                m.insert_overwrite(record_borrowed(i));
+                m.insert_overwrite(RecordBorrowedU32::new(i));
             }
             m
         },
@@ -200,7 +202,117 @@ fn get_id_ord_map_borrowed(c: &mut Criterion) {
     );
 }
 
-// ---------- bulk_insert ----------------------------------------------------
+// ---------- get_large -------------------------------------------------------
+
+fn get_large_std_hash_map(c: &mut Criterion) {
+    bench_get(
+        c,
+        "get_large/std_hash_map",
+        LARGE_SIZES,
+        |n| {
+            let mut m = HashMap::with_hasher(DefaultHashBuilder::default());
+            for i in 0..n as u32 {
+                m.insert(i, RecordLargeOwnedU32::new(i));
+            }
+            m
+        },
+        |m| {
+            m.get(&0);
+        },
+    );
+}
+
+fn get_large_std_btree_map(c: &mut Criterion) {
+    bench_get(
+        c,
+        "get_large/std_btree_map",
+        LARGE_SIZES,
+        |n| {
+            let mut m = BTreeMap::new();
+            for i in 0..n as u32 {
+                m.insert(i, RecordLargeOwnedU32::new(i));
+            }
+            m
+        },
+        |m| {
+            m.get(&0);
+        },
+    );
+}
+
+fn get_large_id_hash_map_owned(c: &mut Criterion) {
+    bench_get(
+        c,
+        "get_large/id_hash_map/owned",
+        LARGE_SIZES,
+        |n| {
+            let mut m = IdHashMap::new();
+            for i in 0..n as u32 {
+                m.insert_overwrite(RecordLargeOwnedU32::new(i));
+            }
+            m
+        },
+        |m| {
+            m.get(&0);
+        },
+    );
+}
+
+fn get_large_id_hash_map_borrowed(c: &mut Criterion) {
+    bench_get(
+        c,
+        "get_large/id_hash_map/borrowed",
+        LARGE_SIZES,
+        |n| {
+            let mut m = IdHashMap::new();
+            for i in 0..n as u32 {
+                m.insert_overwrite(RecordLargeBorrowedU32::new(i));
+            }
+            m
+        },
+        |m| {
+            m.get(&0);
+        },
+    );
+}
+
+fn get_large_id_ord_map_owned(c: &mut Criterion) {
+    bench_get(
+        c,
+        "get_large/id_ord_map/owned",
+        LARGE_SIZES,
+        |n| {
+            let mut m = IdOrdMap::new();
+            for i in 0..n as u32 {
+                m.insert_overwrite(RecordLargeOwnedU32::new(i));
+            }
+            m
+        },
+        |m| {
+            m.get(&0);
+        },
+    );
+}
+
+fn get_large_id_ord_map_borrowed(c: &mut Criterion) {
+    bench_get(
+        c,
+        "get_large/id_ord_map/borrowed",
+        LARGE_SIZES,
+        |n| {
+            let mut m = IdOrdMap::new();
+            for i in 0..n as u32 {
+                m.insert_overwrite(RecordLargeBorrowedU32::new(i));
+            }
+            m
+        },
+        |m| {
+            m.get(&0);
+        },
+    );
+}
+
+// ---------- bulk_insert -----------------------------------------------------
 
 fn bulk_insert_std_hash_map(c: &mut Criterion) {
     let mut group = c.benchmark_group("bulk_insert/std_hash_map");
@@ -215,7 +327,7 @@ fn bulk_insert_std_hash_map(c: &mut Criterion) {
                         let mut map =
                             HashMap::with_hasher(DefaultHashBuilder::default());
                         for i in 0..size as u32 {
-                            map.insert(i, record(i));
+                            map.insert(i, RecordOwnedU32::new(i));
                         }
                         // Returning the map here is important so it is dropped
                         // outside the scope of the benchmark.
@@ -244,7 +356,7 @@ fn bulk_insert_std_btree_map(c: &mut Criterion) {
                     |_| {
                         let mut map = BTreeMap::new();
                         for i in 0..size as u32 {
-                            map.insert(i, record(i));
+                            map.insert(i, RecordOwnedU32::new(i));
                         }
                         // Returning the map here is important so it is dropped
                         // outside the scope of the benchmark.
@@ -273,7 +385,7 @@ fn bulk_insert_id_hash_map(c: &mut Criterion) {
                     |_| {
                         let mut map = IdHashMap::new();
                         for i in 0..size as u32 {
-                            map.insert_unique(record(i)).unwrap();
+                            map.insert_unique(RecordOwnedU32::new(i)).unwrap();
                         }
                         // Returning the map here is important so it is dropped
                         // outside the scope of the benchmark.
@@ -302,7 +414,7 @@ fn bulk_insert_id_ord_map(c: &mut Criterion) {
                     |_| {
                         let mut map = IdOrdMap::new();
                         for i in 0..size as u32 {
-                            map.insert_unique(record(i)).unwrap();
+                            map.insert_unique(RecordOwnedU32::new(i)).unwrap();
                         }
                         // Returning the map here is important so it is dropped
                         // outside the scope of the benchmark.
@@ -319,7 +431,128 @@ fn bulk_insert_id_ord_map(c: &mut Criterion) {
     group.finish();
 }
 
-// ---------- churn ----------------------------------------------------------
+// ---------- bulk_insert_large -----------------------------------------------
+
+fn bulk_insert_large_std_hash_map(c: &mut Criterion) {
+    let mut group = c.benchmark_group("bulk_insert_large/std_hash_map");
+    for &size in LARGE_SIZES {
+        group.bench_with_input(
+            BenchmarkId::from_parameter(size),
+            &size,
+            |b, &size| {
+                b.iter_batched(
+                    || (),
+                    |_| {
+                        let mut map =
+                            HashMap::with_hasher(DefaultHashBuilder::default());
+                        for i in 0..size as u32 {
+                            map.insert(i, RecordLargeOwnedU32::new(i));
+                        }
+                        // Returning the map here is important so it is dropped
+                        // outside the scope of the benchmark.
+                        map
+                    },
+                    // PerIteration means the map will be dropped after each
+                    // iteration. (This is similar to iter_with_large_drop,
+                    // except the latter will drop returned values in batches.)
+                    BatchSize::PerIteration,
+                );
+            },
+        );
+    }
+    group.finish();
+}
+
+fn bulk_insert_large_std_btree_map(c: &mut Criterion) {
+    let mut group = c.benchmark_group("bulk_insert_large/std_btree_map");
+    for &size in LARGE_SIZES {
+        group.bench_with_input(
+            BenchmarkId::from_parameter(size),
+            &size,
+            |b, &size| {
+                b.iter_batched(
+                    || (),
+                    |_| {
+                        let mut map = BTreeMap::new();
+                        for i in 0..size as u32 {
+                            map.insert(i, RecordLargeOwnedU32::new(i));
+                        }
+                        // Returning the map here is important so it is dropped
+                        // outside the scope of the benchmark.
+                        map
+                    },
+                    // PerIteration means the map will be dropped after each
+                    // iteration. (This is similar to iter_with_large_drop,
+                    // except the latter will drop returned values in batches.)
+                    BatchSize::PerIteration,
+                );
+            },
+        );
+    }
+    group.finish();
+}
+
+fn bulk_insert_large_id_hash_map(c: &mut Criterion) {
+    let mut group = c.benchmark_group("bulk_insert_large/id_hash_map");
+    for &size in LARGE_SIZES {
+        group.bench_with_input(
+            BenchmarkId::from_parameter(size),
+            &size,
+            |b, &size| {
+                b.iter_batched(
+                    || (),
+                    |_| {
+                        let mut map = IdHashMap::new();
+                        for i in 0..size as u32 {
+                            map.insert_unique(RecordLargeOwnedU32::new(i))
+                                .unwrap();
+                        }
+                        // Returning the map here is important so it is dropped
+                        // outside the scope of the benchmark.
+                        map
+                    },
+                    // PerIteration means the map will be dropped after each
+                    // iteration. (This is similar to iter_with_large_drop,
+                    // except the latter will drop returned values in batches.)
+                    BatchSize::PerIteration,
+                );
+            },
+        );
+    }
+    group.finish();
+}
+
+fn bulk_insert_large_id_ord_map(c: &mut Criterion) {
+    let mut group = c.benchmark_group("bulk_insert_large/id_ord_map");
+    for &size in LARGE_SIZES {
+        group.bench_with_input(
+            BenchmarkId::from_parameter(size),
+            &size,
+            |b, &size| {
+                b.iter_batched(
+                    || (),
+                    |_| {
+                        let mut map = IdOrdMap::new();
+                        for i in 0..size as u32 {
+                            map.insert_unique(RecordLargeOwnedU32::new(i))
+                                .unwrap();
+                        }
+                        // Returning the map here is important so it is dropped
+                        // outside the scope of the benchmark.
+                        map
+                    },
+                    // PerIteration means the map will be dropped after each
+                    // iteration. (This is similar to iter_with_large_drop,
+                    // except the latter will drop returned values in batches.)
+                    BatchSize::PerIteration,
+                );
+            },
+        );
+    }
+    group.finish();
+}
+
+// ---------- churn -----------------------------------------------------------
 
 /// Churn workload: pre-fill with `size` records, then run `CHURN_OPS`
 /// iterations where each iteration removes a key and inserts the same
@@ -336,7 +569,7 @@ fn churn_std_hash_map(c: &mut Criterion) {
                         let mut map =
                             HashMap::with_hasher(DefaultHashBuilder::default());
                         for i in 0..size as u32 {
-                            map.insert(i, record(i));
+                            map.insert(i, RecordOwnedU32::new(i));
                         }
                         map
                     },
@@ -371,7 +604,7 @@ fn churn_std_btree_map(c: &mut Criterion) {
                     || {
                         let mut map = BTreeMap::new();
                         for i in 0..size as u32 {
-                            map.insert(i, record(i));
+                            map.insert(i, RecordOwnedU32::new(i));
                         }
                         map
                     },
@@ -406,7 +639,7 @@ fn churn_id_hash_map(c: &mut Criterion) {
                     || {
                         let mut map = IdHashMap::new();
                         for i in 0..size as u32 {
-                            map.insert_unique(record(i)).unwrap();
+                            map.insert_unique(RecordOwnedU32::new(i)).unwrap();
                         }
                         map
                     },
@@ -441,7 +674,7 @@ fn churn_id_ord_map(c: &mut Criterion) {
                     || {
                         let mut map = IdOrdMap::new();
                         for i in 0..size as u32 {
-                            map.insert_unique(record(i)).unwrap();
+                            map.insert_unique(RecordOwnedU32::new(i)).unwrap();
                         }
                         map
                     },
@@ -465,7 +698,7 @@ fn churn_id_ord_map(c: &mut Criterion) {
     group.finish();
 }
 
-// ---------- iter -----------------------------------------------------------
+// ---------- iter ------------------------------------------------------------
 
 fn iter_std_hash_map(c: &mut Criterion) {
     let mut group = c.benchmark_group("iter/std_hash_map");
@@ -477,7 +710,7 @@ fn iter_std_hash_map(c: &mut Criterion) {
                 let mut map =
                     HashMap::with_hasher(DefaultHashBuilder::default());
                 for i in 0..size as u32 {
-                    map.insert(i, record(i));
+                    map.insert(i, RecordOwnedU32::new(i));
                 }
                 b.iter(|| {
                     let mut sum: u64 = 0;
@@ -501,7 +734,7 @@ fn iter_std_btree_map(c: &mut Criterion) {
             |b, &size| {
                 let mut map = BTreeMap::new();
                 for i in 0..size as u32 {
-                    map.insert(i, record(i));
+                    map.insert(i, RecordOwnedU32::new(i));
                 }
                 b.iter(|| {
                     let mut sum: u64 = 0;
@@ -525,7 +758,7 @@ fn iter_id_hash_map(c: &mut Criterion) {
             |b, &size| {
                 let mut map = IdHashMap::new();
                 for i in 0..size as u32 {
-                    map.insert_unique(record(i)).unwrap();
+                    map.insert_unique(RecordOwnedU32::new(i)).unwrap();
                 }
                 b.iter(|| {
                     let mut sum: u64 = 0;
@@ -549,7 +782,7 @@ fn iter_id_ord_map(c: &mut Criterion) {
             |b, &size| {
                 let mut map = IdOrdMap::new();
                 for i in 0..size as u32 {
-                    map.insert_unique(record(i)).unwrap();
+                    map.insert_unique(RecordOwnedU32::new(i)).unwrap();
                 }
                 b.iter(|| {
                     let mut sum: u64 = 0;
@@ -564,7 +797,106 @@ fn iter_id_ord_map(c: &mut Criterion) {
     group.finish();
 }
 
-// ---------- shrink_to_fit --------------------------------------------------
+// ---------- iter_large ------------------------------------------------------
+
+fn iter_large_std_hash_map(c: &mut Criterion) {
+    let mut group = c.benchmark_group("iter_large/std_hash_map");
+    for &size in LARGE_SIZES {
+        group.bench_with_input(
+            BenchmarkId::from_parameter(size),
+            &size,
+            |b, &size| {
+                let mut map =
+                    HashMap::with_hasher(DefaultHashBuilder::default());
+                for i in 0..size as u32 {
+                    map.insert(i, RecordLargeOwnedU32::new(i));
+                }
+                b.iter(|| {
+                    let mut sum: u64 = 0;
+                    for r in map.values() {
+                        sum = sum.wrapping_add(r.index as u64);
+                    }
+                    sum
+                });
+            },
+        );
+    }
+    group.finish();
+}
+
+fn iter_large_std_btree_map(c: &mut Criterion) {
+    let mut group = c.benchmark_group("iter_large/std_btree_map");
+    for &size in LARGE_SIZES {
+        group.bench_with_input(
+            BenchmarkId::from_parameter(size),
+            &size,
+            |b, &size| {
+                let mut map = BTreeMap::new();
+                for i in 0..size as u32 {
+                    map.insert(i, RecordLargeOwnedU32::new(i));
+                }
+                b.iter(|| {
+                    let mut sum: u64 = 0;
+                    for r in map.values() {
+                        sum = sum.wrapping_add(r.index as u64);
+                    }
+                    sum
+                });
+            },
+        );
+    }
+    group.finish();
+}
+
+fn iter_large_id_hash_map(c: &mut Criterion) {
+    let mut group = c.benchmark_group("iter_large/id_hash_map");
+    for &size in LARGE_SIZES {
+        group.bench_with_input(
+            BenchmarkId::from_parameter(size),
+            &size,
+            |b, &size| {
+                let mut map = IdHashMap::new();
+                for i in 0..size as u32 {
+                    map.insert_unique(RecordLargeOwnedU32::new(i)).unwrap();
+                }
+                b.iter(|| {
+                    let mut sum: u64 = 0;
+                    for r in &map {
+                        sum = sum.wrapping_add(r.index as u64);
+                    }
+                    sum
+                });
+            },
+        );
+    }
+    group.finish();
+}
+
+fn iter_large_id_ord_map(c: &mut Criterion) {
+    let mut group = c.benchmark_group("iter_large/id_ord_map");
+    for &size in LARGE_SIZES {
+        group.bench_with_input(
+            BenchmarkId::from_parameter(size),
+            &size,
+            |b, &size| {
+                let mut map = IdOrdMap::new();
+                for i in 0..size as u32 {
+                    map.insert_unique(RecordLargeOwnedU32::new(i)).unwrap();
+                }
+                b.iter(|| {
+                    let mut sum: u64 = 0;
+                    for r in &map {
+                        sum = sum.wrapping_add(r.index as u64);
+                    }
+                    sum
+                });
+            },
+        );
+    }
+    group.finish();
+}
+
+// ---------- shrink_to_fit ---------------------------------------------------
 
 /// Pre-fill with `size` records, remove every other key to scatter
 /// ~50% holes, then shrink.
@@ -583,7 +915,7 @@ fn shrink_to_fit_std_hash_map(c: &mut Criterion) {
                         let mut map =
                             HashMap::with_hasher(DefaultHashBuilder::default());
                         for i in 0..size as u32 {
-                            map.insert(i, record(i));
+                            map.insert(i, RecordOwnedU32::new(i));
                         }
                         for i in (0..size as u32).step_by(2) {
                             map.remove(&i).unwrap();
@@ -618,7 +950,7 @@ fn shrink_to_fit_id_hash_map(c: &mut Criterion) {
                     || {
                         let mut map = IdHashMap::new();
                         for i in 0..size as u32 {
-                            map.insert_unique(record(i)).unwrap();
+                            map.insert_unique(RecordOwnedU32::new(i)).unwrap();
                         }
                         for i in (0..size as u32).step_by(2) {
                             map.remove(i).unwrap();
@@ -653,7 +985,7 @@ fn shrink_to_fit_id_ord_map(c: &mut Criterion) {
                     || {
                         let mut map = IdOrdMap::new();
                         for i in 0..size as u32 {
-                            map.insert_unique(record(i)).unwrap();
+                            map.insert_unique(RecordOwnedU32::new(i)).unwrap();
                         }
                         for i in (0..size as u32).step_by(2) {
                             map.remove(i).unwrap();
@@ -677,7 +1009,7 @@ fn shrink_to_fit_id_ord_map(c: &mut Criterion) {
     group.finish();
 }
 
-// ---------- ref_mut --------------------------------------------------------
+// ---------- ref_mut ---------------------------------------------------------
 
 /// Benchmarks the overhead of `IdOrdMap::get_mut`'s `RefMut` guard.
 fn ref_mut_id_ord_map(c: &mut Criterion) {
@@ -695,7 +1027,7 @@ fn ref_mut_id_ord_map(c: &mut Criterion) {
     });
 }
 
-// ---------- iter_mut -------------------------------------------------------
+// ---------- iter_mut --------------------------------------------------------
 
 fn iter_mut_std_btree_map(c: &mut Criterion) {
     let mut group = c.benchmark_group("iter_mut/std_btree_map");
@@ -706,7 +1038,7 @@ fn iter_mut_std_btree_map(c: &mut Criterion) {
             |b, &size| {
                 let mut map = BTreeMap::new();
                 for i in 0..size as u32 {
-                    map.insert(i, record(i));
+                    map.insert(i, RecordOwnedU32::new(i));
                 }
                 b.iter(|| {
                     for r in map.values_mut() {
@@ -728,7 +1060,7 @@ fn iter_mut_id_ord_map(c: &mut Criterion) {
             |b, &size| {
                 let mut map = IdOrdMap::new();
                 for i in 0..size as u32 {
-                    map.insert_unique(record(i)).unwrap();
+                    map.insert_unique(RecordOwnedU32::new(i)).unwrap();
                 }
                 b.iter(|| {
                     for mut r in map.iter_mut() {
@@ -741,7 +1073,7 @@ fn iter_mut_id_ord_map(c: &mut Criterion) {
     group.finish();
 }
 
-// ---------- entry_or_insert ------------------------------------------------
+// ---------- entry_or_insert -------------------------------------------------
 
 /// Pre-fill with `size` records, then run `CHURN_OPS` `or_insert` calls
 /// against existing keys, so that no insertion happens.
@@ -754,14 +1086,16 @@ fn entry_or_insert_std_btree_map(c: &mut Criterion) {
             |b, &size| {
                 let mut map = BTreeMap::new();
                 for i in 0..size as u32 {
-                    map.insert(i, record(i));
+                    map.insert(i, RecordOwnedU32::new(i));
                 }
                 b.iter(|| {
                     let size = size as u32;
                     let mut sum: u64 = 0;
                     for step in 0..CHURN_OPS as u32 {
                         let key = step % size;
-                        let r = map.entry(key).or_insert_with(|| record(key));
+                        let r = map
+                            .entry(key)
+                            .or_insert_with(|| RecordOwnedU32::new(key));
                         sum = sum.wrapping_add(r.index as u64);
                     }
                     sum
@@ -781,15 +1115,16 @@ fn entry_or_insert_id_ord_map(c: &mut Criterion) {
             |b, &size| {
                 let mut map = IdOrdMap::new();
                 for i in 0..size as u32 {
-                    map.insert_unique(record(i)).unwrap();
+                    map.insert_unique(RecordOwnedU32::new(i)).unwrap();
                 }
                 b.iter(|| {
                     let size = size as u32;
                     let mut sum: u64 = 0;
                     for step in 0..CHURN_OPS as u32 {
                         let key = step % size;
-                        let r =
-                            map.entry(key).or_insert_with_ref(|| record(key));
+                        let r = map
+                            .entry(key)
+                            .or_insert_with_ref(|| RecordOwnedU32::new(key));
                         sum = sum.wrapping_add(r.index as u64);
                     }
                     sum
@@ -800,7 +1135,7 @@ fn entry_or_insert_id_ord_map(c: &mut Criterion) {
     group.finish();
 }
 
-// ---------- and_modify -----------------------------------------------------
+// ---------- and_modify ------------------------------------------------------
 
 /// Pre-fill with `size` records, then run `CHURN_OPS` `and_modify` calls
 /// against existing keys.
@@ -813,7 +1148,7 @@ fn and_modify_std_btree_map(c: &mut Criterion) {
             |b, &size| {
                 let mut map = BTreeMap::new();
                 for i in 0..size as u32 {
-                    map.insert(i, record(i));
+                    map.insert(i, RecordOwnedU32::new(i));
                 }
                 b.iter(|| {
                     let size = size as u32;
@@ -837,7 +1172,7 @@ fn and_modify_id_ord_map(c: &mut Criterion) {
             |b, &size| {
                 let mut map = IdOrdMap::new();
                 for i in 0..size as u32 {
-                    map.insert_unique(record(i)).unwrap();
+                    map.insert_unique(RecordOwnedU32::new(i)).unwrap();
                 }
                 b.iter(|| {
                     let size = size as u32;
@@ -852,7 +1187,7 @@ fn and_modify_id_ord_map(c: &mut Criterion) {
     group.finish();
 }
 
-// ---------- insert_entry ---------------------------------------------------
+// ---------- insert_entry ----------------------------------------------------
 
 /// Pre-fill with `size` records, then remove + reinsert `CHURN_OPS` keys
 /// through the vacant-entry API.
@@ -871,7 +1206,7 @@ fn insert_entry_std_btree_map(c: &mut Criterion) {
                     || {
                         let mut map = BTreeMap::new();
                         for i in 0..size as u32 {
-                            map.insert(i, record(i));
+                            map.insert(i, RecordOwnedU32::new(i));
                         }
                         map
                     },
@@ -912,7 +1247,7 @@ fn insert_entry_id_ord_map(c: &mut Criterion) {
                     || {
                         let mut map = IdOrdMap::new();
                         for i in 0..size as u32 {
-                            map.insert_unique(record(i)).unwrap();
+                            map.insert_unique(RecordOwnedU32::new(i)).unwrap();
                         }
                         map
                     },
@@ -940,7 +1275,7 @@ fn insert_entry_id_ord_map(c: &mut Criterion) {
     group.finish();
 }
 
-// ---------- retain ---------------------------------------------------------
+// ---------- retain ----------------------------------------------------------
 
 /// Pre-fill with `size` records, then retain every other one.
 fn retain_std_btree_map(c: &mut Criterion) {
@@ -954,7 +1289,7 @@ fn retain_std_btree_map(c: &mut Criterion) {
                     || {
                         let mut map = BTreeMap::new();
                         for i in 0..size as u32 {
-                            map.insert(i, record(i));
+                            map.insert(i, RecordOwnedU32::new(i));
                         }
                         map
                     },
@@ -985,7 +1320,7 @@ fn retain_id_ord_map(c: &mut Criterion) {
                     || {
                         let mut map = IdOrdMap::new();
                         for i in 0..size as u32 {
-                            map.insert_unique(record(i)).unwrap();
+                            map.insert_unique(RecordOwnedU32::new(i)).unwrap();
                         }
                         map
                     },
@@ -1005,373 +1340,28 @@ fn retain_id_ord_map(c: &mut Criterion) {
     group.finish();
 }
 
-// ---------- *_large -------------------------------------------------------
-//
-// Variants of `get`, `bulk_insert`, and `iter` that store a 1 KiB inline
-// payload per record (`RecordLarge*U32`) and sweep up to 1 M items. These
-// expose costs that are invisible at the small-record sizes used above:
-// chiefly the per-element memcpy when the backing storage reallocs.
-
-fn bench_get_large<M>(
-    c: &mut Criterion,
-    name: &str,
-    build: impl Fn(usize) -> M,
-    get: impl Fn(&M),
-) {
-    let mut group = c.benchmark_group(name);
-    for &size in LARGE_SIZES {
-        group.bench_with_input(
-            BenchmarkId::from_parameter(size),
-            &size,
-            |b, &size| {
-                // Share the same map across all iterations. This is fine since
-                // `get` doesn't mutate it.
-                let map = build(size);
-                b.iter(|| get(black_box(&map)));
-            },
-        );
-    }
-    group.finish();
-}
-
-fn get_hash_map_large(c: &mut Criterion) {
-    bench_get_large(
-        c,
-        "get_large/std_hash_map",
-        |n| {
-            let mut m = HashMap::with_hasher(DefaultHashBuilder::default());
-            for i in 0..n as u32 {
-                m.insert(i, record_large(i));
-            }
-            m
-        },
-        |m| {
-            m.get(&0);
-        },
-    );
-}
-
-fn get_btree_map_large(c: &mut Criterion) {
-    bench_get_large(
-        c,
-        "get_large/std_btree_map",
-        |n| {
-            let mut m = BTreeMap::new();
-            for i in 0..n as u32 {
-                m.insert(i, record_large(i));
-            }
-            m
-        },
-        |m| {
-            m.get(&0);
-        },
-    );
-}
-
-fn get_id_hash_map_large_owned(c: &mut Criterion) {
-    bench_get_large(
-        c,
-        "get_large/id_hash_map/owned",
-        |n| {
-            let mut m = IdHashMap::new();
-            for i in 0..n as u32 {
-                m.insert_overwrite(record_large(i));
-            }
-            m
-        },
-        |m| {
-            m.get(&0);
-        },
-    );
-}
-
-fn get_id_hash_map_large_borrowed(c: &mut Criterion) {
-    bench_get_large(
-        c,
-        "get_large/id_hash_map/borrowed",
-        |n| {
-            let mut m = IdHashMap::new();
-            for i in 0..n as u32 {
-                m.insert_overwrite(record_large_borrowed(i));
-            }
-            m
-        },
-        |m| {
-            m.get(&0);
-        },
-    );
-}
-
-fn get_id_ord_map_large_owned(c: &mut Criterion) {
-    bench_get_large(
-        c,
-        "get_large/id_ord_map/owned",
-        |n| {
-            let mut m = IdOrdMap::new();
-            for i in 0..n as u32 {
-                m.insert_overwrite(record_large(i));
-            }
-            m
-        },
-        |m| {
-            m.get(&0);
-        },
-    );
-}
-
-fn get_id_ord_map_large_borrowed(c: &mut Criterion) {
-    bench_get_large(
-        c,
-        "get_large/id_ord_map/borrowed",
-        |n| {
-            let mut m = IdOrdMap::new();
-            for i in 0..n as u32 {
-                m.insert_overwrite(record_large_borrowed(i));
-            }
-            m
-        },
-        |m| {
-            m.get(&0);
-        },
-    );
-}
-
-fn bulk_insert_std_hash_map_large(c: &mut Criterion) {
-    let mut group = c.benchmark_group("bulk_insert_large/std_hash_map");
-    for &size in LARGE_SIZES {
-        group.bench_with_input(
-            BenchmarkId::from_parameter(size),
-            &size,
-            |b, &size| {
-                b.iter_batched(
-                    || (),
-                    |_| {
-                        let mut map =
-                            HashMap::with_hasher(DefaultHashBuilder::default());
-                        for i in 0..size as u32 {
-                            map.insert(i, record_large(i));
-                        }
-                        // Returning the map here is important so it is dropped
-                        // outside the scope of the benchmark.
-                        map
-                    },
-                    // PerIteration means the map will be dropped after each
-                    // iteration. (This is similar to iter_with_large_drop,
-                    // except the latter will drop returned values in batches.)
-                    BatchSize::PerIteration,
-                );
-            },
-        );
-    }
-    group.finish();
-}
-
-fn bulk_insert_std_btree_map_large(c: &mut Criterion) {
-    let mut group = c.benchmark_group("bulk_insert_large/std_btree_map");
-    for &size in LARGE_SIZES {
-        group.bench_with_input(
-            BenchmarkId::from_parameter(size),
-            &size,
-            |b, &size| {
-                b.iter_batched(
-                    || (),
-                    |_| {
-                        let mut map = BTreeMap::new();
-                        for i in 0..size as u32 {
-                            map.insert(i, record_large(i));
-                        }
-                        // Returning the map here is important so it is dropped
-                        // outside the scope of the benchmark.
-                        map
-                    },
-                    // PerIteration means the map will be dropped after each
-                    // iteration. (This is similar to iter_with_large_drop,
-                    // except the latter will drop returned values in batches.)
-                    BatchSize::PerIteration,
-                );
-            },
-        );
-    }
-    group.finish();
-}
-
-fn bulk_insert_id_hash_map_large(c: &mut Criterion) {
-    let mut group = c.benchmark_group("bulk_insert_large/id_hash_map");
-    for &size in LARGE_SIZES {
-        group.bench_with_input(
-            BenchmarkId::from_parameter(size),
-            &size,
-            |b, &size| {
-                b.iter_batched(
-                    || (),
-                    |_| {
-                        let mut map = IdHashMap::new();
-                        for i in 0..size as u32 {
-                            map.insert_unique(record_large(i)).unwrap();
-                        }
-                        // Returning the map here is important so it is dropped
-                        // outside the scope of the benchmark.
-                        map
-                    },
-                    // PerIteration means the map will be dropped after each
-                    // iteration. (This is similar to iter_with_large_drop,
-                    // except the latter will drop returned values in batches.)
-                    BatchSize::PerIteration,
-                );
-            },
-        );
-    }
-    group.finish();
-}
-
-fn bulk_insert_id_ord_map_large(c: &mut Criterion) {
-    let mut group = c.benchmark_group("bulk_insert_large/id_ord_map");
-    for &size in LARGE_SIZES {
-        group.bench_with_input(
-            BenchmarkId::from_parameter(size),
-            &size,
-            |b, &size| {
-                b.iter_batched(
-                    || (),
-                    |_| {
-                        let mut map = IdOrdMap::new();
-                        for i in 0..size as u32 {
-                            map.insert_unique(record_large(i)).unwrap();
-                        }
-                        // Returning the map here is important so it is dropped
-                        // outside the scope of the benchmark.
-                        map
-                    },
-                    // PerIteration means the map will be dropped after each
-                    // iteration. (This is similar to iter_with_large_drop,
-                    // except the latter will drop returned values in batches.)
-                    BatchSize::PerIteration,
-                );
-            },
-        );
-    }
-    group.finish();
-}
-
-fn iter_std_hash_map_large(c: &mut Criterion) {
-    let mut group = c.benchmark_group("iter_large/std_hash_map");
-    for &size in LARGE_SIZES {
-        group.bench_with_input(
-            BenchmarkId::from_parameter(size),
-            &size,
-            |b, &size| {
-                let mut map =
-                    HashMap::with_hasher(DefaultHashBuilder::default());
-                for i in 0..size as u32 {
-                    map.insert(i, record_large(i));
-                }
-                b.iter(|| {
-                    let mut sum: u64 = 0;
-                    for r in map.values() {
-                        sum = sum.wrapping_add(r.index as u64);
-                    }
-                    sum
-                });
-            },
-        );
-    }
-    group.finish();
-}
-
-fn iter_std_btree_map_large(c: &mut Criterion) {
-    let mut group = c.benchmark_group("iter_large/std_btree_map");
-    for &size in LARGE_SIZES {
-        group.bench_with_input(
-            BenchmarkId::from_parameter(size),
-            &size,
-            |b, &size| {
-                let mut map = BTreeMap::new();
-                for i in 0..size as u32 {
-                    map.insert(i, record_large(i));
-                }
-                b.iter(|| {
-                    let mut sum: u64 = 0;
-                    for r in map.values() {
-                        sum = sum.wrapping_add(r.index as u64);
-                    }
-                    sum
-                });
-            },
-        );
-    }
-    group.finish();
-}
-
-fn iter_id_hash_map_large(c: &mut Criterion) {
-    let mut group = c.benchmark_group("iter_large/id_hash_map");
-    for &size in LARGE_SIZES {
-        group.bench_with_input(
-            BenchmarkId::from_parameter(size),
-            &size,
-            |b, &size| {
-                let mut map = IdHashMap::new();
-                for i in 0..size as u32 {
-                    map.insert_unique(record_large(i)).unwrap();
-                }
-                b.iter(|| {
-                    let mut sum: u64 = 0;
-                    for r in &map {
-                        sum = sum.wrapping_add(r.index as u64);
-                    }
-                    sum
-                });
-            },
-        );
-    }
-    group.finish();
-}
-
-fn iter_id_ord_map_large(c: &mut Criterion) {
-    let mut group = c.benchmark_group("iter_large/id_ord_map");
-    for &size in LARGE_SIZES {
-        group.bench_with_input(
-            BenchmarkId::from_parameter(size),
-            &size,
-            |b, &size| {
-                let mut map = IdOrdMap::new();
-                for i in 0..size as u32 {
-                    map.insert_unique(record_large(i)).unwrap();
-                }
-                b.iter(|| {
-                    let mut sum: u64 = 0;
-                    for r in &map {
-                        sum = sum.wrapping_add(r.index as u64);
-                    }
-                    sum
-                });
-            },
-        );
-    }
-    group.finish();
-}
-
 criterion_group!(
     benches,
-    get_hash_map,
-    get_btree_map,
+    get_std_hash_map,
+    get_std_btree_map,
     get_id_hash_map_owned,
     get_id_hash_map_borrowed,
     get_id_ord_map_owned,
     get_id_ord_map_borrowed,
-    get_hash_map_large,
-    get_btree_map_large,
-    get_id_hash_map_large_owned,
-    get_id_hash_map_large_borrowed,
-    get_id_ord_map_large_owned,
-    get_id_ord_map_large_borrowed,
+    get_large_std_hash_map,
+    get_large_std_btree_map,
+    get_large_id_hash_map_owned,
+    get_large_id_hash_map_borrowed,
+    get_large_id_ord_map_owned,
+    get_large_id_ord_map_borrowed,
     bulk_insert_std_hash_map,
     bulk_insert_std_btree_map,
     bulk_insert_id_hash_map,
     bulk_insert_id_ord_map,
-    bulk_insert_std_hash_map_large,
-    bulk_insert_std_btree_map_large,
-    bulk_insert_id_hash_map_large,
-    bulk_insert_id_ord_map_large,
+    bulk_insert_large_std_hash_map,
+    bulk_insert_large_std_btree_map,
+    bulk_insert_large_id_hash_map,
+    bulk_insert_large_id_ord_map,
     churn_std_hash_map,
     churn_std_btree_map,
     churn_id_hash_map,
@@ -1380,10 +1370,10 @@ criterion_group!(
     iter_std_btree_map,
     iter_id_hash_map,
     iter_id_ord_map,
-    iter_std_hash_map_large,
-    iter_std_btree_map_large,
-    iter_id_hash_map_large,
-    iter_id_ord_map_large,
+    iter_large_std_hash_map,
+    iter_large_std_btree_map,
+    iter_large_id_hash_map,
+    iter_large_id_ord_map,
     shrink_to_fit_std_hash_map,
     shrink_to_fit_id_hash_map,
     shrink_to_fit_id_ord_map,

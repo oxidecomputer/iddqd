@@ -6,6 +6,12 @@ pub struct RecordOwnedU32 {
     pub data: String,
 }
 
+impl RecordOwnedU32 {
+    pub fn new(index: u32) -> Self {
+        Self { index, data: String::new() }
+    }
+}
+
 impl IdHashItem for RecordOwnedU32 {
     type Key<'a> = u32;
 
@@ -30,6 +36,12 @@ impl IdOrdItem for RecordOwnedU32 {
 pub struct RecordBorrowedU32 {
     pub index: u32,
     pub data: String,
+}
+
+impl RecordBorrowedU32 {
+    pub fn new(index: u32) -> Self {
+        Self { index, data: String::new() }
+    }
 }
 
 impl IdHashItem for RecordBorrowedU32 {
@@ -68,6 +80,12 @@ pub struct RecordLargeOwnedU32 {
     pub data: [u8; LARGE_RECORD_PAYLOAD],
 }
 
+impl RecordLargeOwnedU32 {
+    pub fn new(index: u32) -> Self {
+        Self { index, data: [0u8; LARGE_RECORD_PAYLOAD] }
+    }
+}
+
 impl IdHashItem for RecordLargeOwnedU32 {
     type Key<'a> = u32;
 
@@ -92,6 +110,12 @@ impl IdOrdItem for RecordLargeOwnedU32 {
 pub struct RecordLargeBorrowedU32 {
     pub index: u32,
     pub data: [u8; LARGE_RECORD_PAYLOAD],
+}
+
+impl RecordLargeBorrowedU32 {
+    pub fn new(index: u32) -> Self {
+        Self { index, data: [0u8; LARGE_RECORD_PAYLOAD] }
+    }
 }
 
 impl IdHashItem for RecordLargeBorrowedU32 {
