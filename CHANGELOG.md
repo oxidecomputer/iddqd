@@ -3,6 +3,8 @@
 <!-- next-header -->
 ## Unreleased - ReleaseDate
 
+## [0.5.3] - 2026-12-14
+
 ### Added
 
 - Range queries for `IdOrdMap`. See `IdOrdMap::range` and `IdOrdMap::range_mut`. These are similar to `BTreeMap`'s corresponding range queries.
@@ -412,6 +414,7 @@ Thanks to [aatifsyed](https://github.com/aatifsyed) for your first contribution!
 Initial release.
 
 <!-- next-url -->
+[0.5.3]: https://github.com/oxidecomputer/iddqd/releases/tag/iddqd-0.5.3
 [0.5.2]: https://github.com/oxidecomputer/iddqd/releases/tag/iddqd-0.5.2
 [0.5.1]: https://github.com/oxidecomputer/iddqd/releases/tag/iddqd-0.5.1
 [0.5.0]: https://github.com/oxidecomputer/iddqd/releases/tag/iddqd-0.5.0

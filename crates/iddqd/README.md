@@ -399,14 +399,14 @@ The name `iddqd` is a reference to [a cheat
 code](https://doomwiki.org/wiki/Doom_cheat_codes) in the classic video game
 *Doom*. It has `id` in the name, and is short and memorable.
 
-[`IdOrdMap`]: https://docs.rs/iddqd/0.5.2/iddqd/id_ord_map/imp/struct.IdOrdMap.html "struct iddqd::id_ord_map::imp::IdOrdMap"
-[`IdHashMap`]: https://docs.rs/iddqd/0.5.2/iddqd/id_hash_map/imp/struct.IdHashMap.html "struct iddqd::id_hash_map::imp::IdHashMap"
-[`BiHashMap`]: https://docs.rs/iddqd/0.5.2/iddqd/bi_hash_map/imp/struct.BiHashMap.html "struct iddqd::bi_hash_map::imp::BiHashMap"
-[`TriHashMap`]: https://docs.rs/iddqd/0.5.2/iddqd/tri_hash_map/imp/struct.TriHashMap.html "struct iddqd::tri_hash_map::imp::TriHashMap"
-[`IdOrdItem`]: https://docs.rs/iddqd/0.5.2/iddqd/id_ord_map/trait_defs/trait.IdOrdItem.html "trait iddqd::id_ord_map::trait_defs::IdOrdItem"
-[`IdHashItem`]: https://docs.rs/iddqd/0.5.2/iddqd/id_hash_map/trait_defs/trait.IdHashItem.html "trait iddqd::id_hash_map::trait_defs::IdHashItem"
-[`BiHashItem`]: https://docs.rs/iddqd/0.5.2/iddqd/bi_hash_map/trait_defs/trait.BiHashItem.html "trait iddqd::bi_hash_map::trait_defs::BiHashItem"
-[`TriHashItem`]: https://docs.rs/iddqd/0.5.2/iddqd/tri_hash_map/trait_defs/trait.TriHashItem.html "trait iddqd::tri_hash_map::trait_defs::TriHashItem"
+[`IdOrdMap`]: https://docs.rs/iddqd/0.5.3/iddqd/id_ord_map/imp/struct.IdOrdMap.html "struct iddqd::id_ord_map::imp::IdOrdMap"
+[`IdHashMap`]: https://docs.rs/iddqd/0.5.3/iddqd/id_hash_map/imp/struct.IdHashMap.html "struct iddqd::id_hash_map::imp::IdHashMap"
+[`BiHashMap`]: https://docs.rs/iddqd/0.5.3/iddqd/bi_hash_map/imp/struct.BiHashMap.html "struct iddqd::bi_hash_map::imp::BiHashMap"
+[`TriHashMap`]: https://docs.rs/iddqd/0.5.3/iddqd/tri_hash_map/imp/struct.TriHashMap.html "struct iddqd::tri_hash_map::imp::TriHashMap"
+[`IdOrdItem`]: https://docs.rs/iddqd/0.5.3/iddqd/id_ord_map/trait_defs/trait.IdOrdItem.html "trait iddqd::id_ord_map::trait_defs::IdOrdItem"
+[`IdHashItem`]: https://docs.rs/iddqd/0.5.3/iddqd/id_hash_map/trait_defs/trait.IdHashItem.html "trait iddqd::id_hash_map::trait_defs::IdHashItem"
+[`BiHashItem`]: https://docs.rs/iddqd/0.5.3/iddqd/bi_hash_map/trait_defs/trait.BiHashItem.html "trait iddqd::bi_hash_map::trait_defs::BiHashItem"
+[`TriHashItem`]: https://docs.rs/iddqd/0.5.3/iddqd/tri_hash_map/trait_defs/trait.TriHashItem.html "trait iddqd::tri_hash_map::trait_defs::TriHashItem"
 [`foldhash`]: https://docs.rs/foldhash/0.2.0/foldhash/index.html "mod foldhash"
 [`Borrow`]: https://doc.rust-lang.org/stable/core/borrow/trait.Borrow.html "trait core::borrow::Borrow"
 [`Equivalent`]: https://docs.rs/equivalent/1.0.3/equivalent/trait.Equivalent.html "trait equivalent::Equivalent"
@@ -420,8 +420,8 @@ code](https://doomwiki.org/wiki/Doom_cheat_codes) in the classic video game
 [automatic replacement]: https://github.com/oxidecomputer/iddqd/blob/main/crates/iddqd-extended-examples/examples/typify-types.rs
 [`typify`]: https://crates.io/crates/typify
 [`dropshot`]: https://crates.io/crates/dropshot
-[`BTree`]: https://docs.rs/iddqd/0.5.2/iddqd_btree/btree/map/tree/struct.BTree.html "struct iddqd_btree::btree::map::tree::BTree"
-[`iddqd_btree`]: https://docs.rs/iddqd/0.5.2/iddqd_btree/index.html "mod iddqd_btree"
+[`BTree`]: https://docs.rs/iddqd/0.5.3/iddqd_btree/btree/map/tree/struct.BTree.html "struct iddqd_btree::btree::map::tree::BTree"
+[`iddqd_btree`]: https://docs.rs/iddqd/0.5.3/iddqd_btree/index.html "mod iddqd_btree"
 [`HashTable`]: https://docs.rs/hashbrown/0.12.3/hashbrown/table/struct.HashTable.html "struct hashbrown::table::HashTable"
 <!-- cargo-sync-rdme ]] -->
 
