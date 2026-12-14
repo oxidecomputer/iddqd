@@ -22,7 +22,20 @@ const MIN_INSERTS_HEIGHT_1: usize = node::CAPACITY + 1;
 // Minimum number of elements to insert in ascending order, to guarantee a tree with 3 levels,
 // i.e., a tree who's root is an internal node at height 2, with edges to more internal nodes.
 // It's not the minimum size: removing an element from such a tree does not always reduce height.
-const MIN_INSERTS_HEIGHT_2: usize = 89;
+//
+// When we insert elements in ascending order, an insertion into a full leaf
+// causes it to be split, and the left half keeps `B` elements. An insertion
+// would split the root once it holds `CAPACITY` elements and its last leaf is
+// full. Right before that insertion, the tree holds:
+//
+// * `CAPACITY` elements in the root.
+// * `B` elements in each of the first `CAPACITY` leaves.
+// * `CAPACITY` elements in the last leaf.
+//
+// One more element then splits the root. For the usual `B` of 6, `CAPACITY` is
+// 11, so this is 11 + 11 * 6 + 11 + 1 = 89.
+const MIN_INSERTS_HEIGHT_2: usize =
+    node::CAPACITY + node::CAPACITY * node::B + node::CAPACITY + 1;
 
 // Gathers all references from a mutable iterator and makes sure Miri notices if
 // using them is dangerous.

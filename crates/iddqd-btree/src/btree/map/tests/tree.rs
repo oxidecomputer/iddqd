@@ -61,7 +61,7 @@ fn levels() {
         insert(&mut tree, last + 1);
     }
     check(&tree);
-    // Structure:
+    // Structure, for the usual `B` of 6:
     // - 1 element in internal root node with 2 children
     // - 6 elements in left leaf child
     // - 5 elements in right leaf child
@@ -73,7 +73,7 @@ fn levels() {
         insert(&mut tree, last + 1);
     }
     check(&tree);
-    // Structure:
+    // Structure, for the usual `B` of 6:
     // - 1 element in internal root node with 2 children
     // - 6 elements in left internal child with 7 grandchildren
     // - 42 elements in left child's 7 grandchildren with 6 elements each
@@ -278,11 +278,19 @@ fn into_iter_debug_mid_iteration() {
     assert_eq!(format!("{iter:?}"), "IntoIter { len: 0, .. }");
 }
 
-fn cmp_30_to_60(value: &usize) -> Ordering {
-    match *value {
-        ..30 => Ordering::Less,
-        30..60 => Ordering::Equal,
-        60.. => Ordering::Greater,
+/// A range in the middle of `height_2_tree`'s values.
+///
+/// [`cmp_middle_third`] does a comparison by this range.
+const MIDDLE_THIRD: core::ops::Range<usize> =
+    MIN_INSERTS_HEIGHT_2 / 3..2 * MIN_INSERTS_HEIGHT_2 / 3;
+
+fn cmp_middle_third(value: &usize) -> Ordering {
+    if *value < MIDDLE_THIRD.start {
+        Ordering::Less
+    } else if *value < MIDDLE_THIRD.end {
+        Ordering::Equal
+    } else {
+        Ordering::Greater
     }
 }
 
@@ -383,7 +391,7 @@ fn cycling_cmp(offset: usize) -> impl FnMut(&usize) -> Ordering {
 fn flipping_cmp() -> impl FnMut(&usize) -> Ordering {
     let mut calls = 0;
     move |value| {
-        let ord = cmp_30_to_60(value);
+        let ord = cmp_middle_third(value);
         calls += 1;
         if calls > 1 { ord.reverse() } else { ord }
     }
@@ -395,9 +403,9 @@ fn range_comparator_refs_outlive_call() {
     let mut compared: Vec<&usize> = Vec::new();
     let range = tree.range(|stored| {
         compared.push(stored);
-        cmp_30_to_60(stored)
+        cmp_middle_third(stored)
     });
-    assert_eq!(range.count(), 30);
+    assert_eq!(range.count(), MIDDLE_THIRD.len());
     assert!(!compared.is_empty());
     for stored in compared {
         assert_eq!(
@@ -430,7 +438,7 @@ fn range_boundaries() {
     insert(&mut emptied, 0);
     remove(&mut emptied, &0);
     let mut leaf = BTree::new();
-    for value in 0..5 {
+    for value in 0..node::CAPACITY {
         insert(&mut leaf, value);
     }
     let trees = [
@@ -482,7 +490,7 @@ fn range_mut_refs_coexist() {
     insert(&mut emptied, 0);
     remove(&mut emptied, &0);
     let mut leaf = BTree::new();
-    for value in 0..5 {
+    for value in 0..node::CAPACITY {
         insert(&mut leaf, value);
     }
     let trees = [
@@ -502,7 +510,7 @@ fn range_mut_refs_coexist() {
             Box::new(|| Box::new(|_| Ordering::Less)),
             Box::new(|| Box::new(|_| Ordering::Equal)),
             Box::new(|| Box::new(|_| Ordering::Greater)),
-            Box::new(|| Box::new(cmp_30_to_60)),
+            Box::new(|| Box::new(cmp_middle_third)),
             Box::new(|| Box::new(flipping_cmp())),
         ];
         for offset in 0..CYCLE.len() {
@@ -553,13 +561,13 @@ fn range_mut_refs_coexist() {
 #[test]
 fn range_mut_debug_with_outstanding_refs() {
     let mut tree = height_2_tree();
-    let mut range = tree.range_mut(cmp_30_to_60);
+    let mut range = tree.range_mut(cmp_middle_third);
     let front = range.next().unwrap();
     assert_eq!(write_format_write(front, &range), "RangeMut { .. }");
     let back = range.next_back().unwrap();
     assert_eq!(write_format_write(back, &range), "RangeMut { .. }");
-    assert_eq!(*front, 2030);
-    assert_eq!(*back, 2059);
+    assert_eq!(*front, MIDDLE_THIRD.start + 2000);
+    assert_eq!(*back, MIDDLE_THIRD.end - 1 + 2000);
 }
 
 const MAX_VALUE: u32 = 300;

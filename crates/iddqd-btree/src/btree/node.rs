@@ -63,9 +63,9 @@ use core::{
 // split/merge/steal paths to be verified. The code is the same for every `B` —
 // only this constant changes.
 #[cfg(soteria)]
-const B: usize = 2;
+pub(super) const B: usize = 2;
 #[cfg(not(soteria))]
-const B: usize = 6;
+pub(super) const B: usize = 6;
 pub(super) const CAPACITY: usize = 2 * B - 1;
 pub(super) const MIN_LEN_AFTER_SPLIT: usize = B - 1;
 const KV_IDX_CENTER: usize = B - 1;
