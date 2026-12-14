@@ -1,7 +1,7 @@
 error[E0277]: the trait bound `std::ops::RangeFrom<&Stash<'_>>: IntoKeyBounds<&str>` is not satisfied
-  --> tests/ui/invalid/id_ord_range_mut_bound_stash.rs:46:35
+  --> tests/ui/invalid/id_ord_range_mut_bound_stash.rs:47:35
    |
-46 |     for mut item in map.range_mut(&stash..) {
+47 |     for mut item in map.range_mut(&stash..) {
    |                         --------- ^^^^^^^^ the trait `IntoKeyBounds<&str>` is not implemented for `std::ops::RangeFrom<&Stash<'_>>`
    |                         |
    |                         required by a bound introduced by this call
