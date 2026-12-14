@@ -1,0 +1,13 @@
+error[E0521]: borrowed data escapes outside of closure
+  --> tests/ui/invalid/range_mut_cmp_stash.rs:11:9
+   |
+ 9 |     let mut stashed = Vec::new();
+   |         ----------- `stashed` declared here, outside of the closure body
+10 |     let range = tree.range_mut(|stored| {
+   |                                 ------ `stored` is only valid in the closure body
+11 |         stashed.push(stored);
+   |         ^^^^^^^^^^^^^^^^^^^^ `stored` escapes the closure body here
+   |
+   = note: requirement occurs because of a mutable reference to `Vec<&u32>`
+   = note: mutable references are invariant over their type parameter
+   = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance

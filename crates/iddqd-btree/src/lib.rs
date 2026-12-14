@@ -117,7 +117,8 @@ mod btree;
 mod testing;
 
 pub use btree::map::tree::{
-    BTree, Entry, IntoIter, Iter, IterMut, OccupiedEntry, Range, VacantEntry,
+    BTree, Entry, IntoIter, Iter, IterMut, OccupiedEntry, Range, RangeMut,
+    VacantEntry,
 };
 
 // The modules below stand in for the paths std's B-tree uses inside liballoc

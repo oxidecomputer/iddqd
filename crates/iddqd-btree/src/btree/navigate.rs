@@ -16,6 +16,12 @@ use crate::alloc::AllocatorClone;
 use core::{cmp::Ordering, hint, ptr};
 
 // `front` and `back` are always both `None` or both `Some`.
+//
+// Iteration never returns the same element twice. `front` only moves forward
+// and `back` only moves backward, and iteration stops once they're on the same
+// leaf edge. `range_search` creates `front` at or before `back`, and each gap
+// between two neighboring elements has exactly one leaf edge, so the two always
+// end up meeting and don't cross each other.
 pub(super) struct LeafRange<BorrowType, K, V> {
     front:
         Option<Handle<NodeRef<BorrowType, K, V, marker::Leaf>, marker::Edge>>,
@@ -53,6 +59,41 @@ impl<'a, K, V> LeafRange<marker::Immut<'a>, K, V> {
     #[inline]
     pub(super) fn next_back_checked(&mut self) -> Option<(&'a K, &'a V)> {
         self.perform_next_back_checked(|kv| kv.into_kv())
+    }
+}
+
+impl<'a, K, V> LeafRange<marker::ValMut<'a>, K, V> {
+    #[inline]
+    pub(super) fn next_checked(&mut self) -> Option<(&'a K, &'a mut V)> {
+        self.perform_next_checked(|kv| {
+            // SAFETY: `kv` is the handle for the element just after `front`;
+            // `perform_next_checked` still needs it to move `front` past that
+            // element. `ptr::read` copies the handle so the copy can be turned
+            // into a `&mut V`, while the original handle is only used to
+            // navigate the tree and never turned into another reference to the
+            // same memory.
+            //
+            // Could we return mutable references to the same memory twice? No,
+            // because after this closure returns, `perform_next_checked` sets
+            // `front` to the leaf edge after the element. As explained in the
+            // comment on `LeafRange`, `back` never points to the element
+            // either.
+            //
+            // What about the lifetime of the mutable borrow? `&mut` can live
+            // for `'a` because the tree is borrowed uniquely for `'a`. The only
+            // non-empty `ValMut` ranges come from `range_search_valmut`, which
+            // takes the root by `&'a mut`.
+            unsafe { ptr::read(kv) }.into_kv_valmut()
+        })
+    }
+
+    #[inline]
+    pub(super) fn next_back_checked(&mut self) -> Option<(&'a K, &'a mut V)> {
+        self.perform_next_back_checked(|kv| {
+            // SAFETY: The same arguments as `next_checked`, with the roles of
+            // `front` and `back` swapped.
+            unsafe { ptr::read(kv) }.into_kv_valmut()
+        })
     }
 }
 
@@ -345,6 +386,47 @@ impl<'a, K: 'a, V: 'a>
         // same KV twice, and never end up with overlapping value references.
         let self2 = unsafe { ptr::read(&self) };
         full_range(self, self2)
+    }
+}
+
+impl<K, V> NodeRef<marker::Owned, K, V, marker::LeafOrInternal> {
+    /// Finds the pair of leaf edges delimiting a range, like the `Immut`
+    /// `range_search`, and returns them as a `ValMut` range for `range_mut`.
+    ///
+    /// Note that `cmp` is higher-ranked so it can't hold on to the references
+    /// it's given (this prevents overlapping shared and mutable borrows of the
+    /// same memory).
+    pub(super) fn range_search_valmut<'a, F>(
+        &'a mut self,
+        cmp: F,
+    ) -> LeafRange<marker::ValMut<'a>, K, V>
+    where
+        F: FnMut(&V) -> Ordering,
+    {
+        let LeafRange { front, back } = self.reborrow().range_search(cmp);
+        // Both handles below are turned into `ValMut`, and each of them can
+        // hand out `&mut V`. As explained on `LeafRange`, iterating never
+        // returns the same element twice, whatever leaf edges the ends start
+        // at. The postcondition on the `Immut` `range_search` makes the ends
+        // meet, so iteration stops cleanly and yields exactly the elements in
+        // the range.
+        //
+        // SAFETY: For both `front` and `back`, enumerating the obligations
+        // described on `into_valmut`.
+        //
+        // 1. `self` is `&'a mut`, so the tree is borrowed uniquely for `'a`.
+        // 2. The `Immut` borrow from `reborrow` has ended. `range_search` has
+        //    returned, and `cmp` is higher-ranked, so none of the `&V`s it was
+        //    given are still alive. The only things left from that borrow are
+        //    `front` and `back`, which are both converted here.
+        // 3. The return type, `LeafRange<marker::ValMut<'a>, ..>`, ties both
+        //    handles to `'a`.
+        // 4. `front` and `back` end up in one `LeafRange`, and as explained on
+        //    `LeafRange`, iterating never returns the same element twice.
+        let front = front.map(|front| unsafe { front.into_valmut() });
+        // SAFETY: See above.
+        let back = back.map(|back| unsafe { back.into_valmut() });
+        LeafRange { front, back }
     }
 }
 

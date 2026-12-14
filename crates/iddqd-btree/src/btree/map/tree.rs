@@ -1,6 +1,6 @@
 use super::{
     super::search::SearchResult::*, BTreeMap, IntoValues, Range as MapRange,
-    Values, ValuesMut, entry as map_entry,
+    RangeMut as MapRangeMut, Values, ValuesMut, entry as map_entry,
 };
 use core::{cmp::Ordering, fmt, iter::FusedIterator};
 
@@ -288,6 +288,69 @@ impl<T> BTree<T> {
         F: FnMut(&'a T) -> Ordering,
     {
         Range { inner: self.map.range_by(cmp) }
+    }
+
+    /// Constructs a mutable double-ended iterator over a sub-range of elements
+    /// in the set, as determined by the comparator function.
+    ///
+    /// The comparator function is expected to return:
+    ///
+    /// * `Less` for elements below the range.
+    /// * `Equal` for elements in the range.
+    /// * `Greater` for elements above the range.
+    ///
+    /// (This is the same convention as [`entry`](Self::entry), though that is
+    /// typically intended for single elements while this is intended for an
+    /// entire range.)
+    ///
+    /// The comparator function must be consistent with the order of the set.
+    /// Going through the set in order, it must return zero or more `Less`s,
+    /// then zero or more `Equal`s, then zero or more `Greater`s. If it doesn't,
+    /// the elements that the iterator returns are unspecified and meaningless.
+    /// As with the other logic errors described on [`BTree`], this never
+    /// results in undefined behavior. (In particular, the iterator never
+    /// returns two mutable references to the same element.)
+    ///
+    /// The comparator function is only called before this function returns. (In
+    /// other words, the returned [`RangeMut`] does not hold on to the
+    /// comparator.)
+    ///
+    /// Changing an element must not change its relative sort order. Doing so is
+    /// a logic error, as described in the type-level documentation for `BTree`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use iddqd_btree::{BTree, Entry};
+    /// use std::cmp::Ordering;
+    ///
+    /// let mut tree: BTree<(u32, u32)> = BTree::new();
+    /// for pair in [(1, 0), (2, 0), (3, 0), (4, 0)] {
+    ///     if let Entry::Vacant(entry) = tree.entry(|stored| stored.cmp(&pair)) {
+    ///         entry.insert(pair);
+    ///     }
+    /// }
+    ///
+    /// // Count a visit to each pair from 2 (inclusive) to 4 (exclusive). No
+    /// // two pairs share a first field, so changing only the second field
+    /// // keeps them in the same order.
+    /// let range = tree.range_mut(|pair| match pair.0 {
+    ///     ..2 => Ordering::Less,
+    ///     2..4 => Ordering::Equal,
+    ///     4.. => Ordering::Greater,
+    /// });
+    /// for pair in range {
+    ///     pair.1 += 1;
+    /// }
+    ///
+    /// let expected = [&(1, 0), &(2, 1), &(3, 1), &(4, 0)];
+    /// assert_eq!(tree.iter().collect::<Vec<_>>(), expected);
+    /// ```
+    pub fn range_mut<F>(&mut self, cmp: F) -> RangeMut<'_, T>
+    where
+        F: FnMut(&T) -> Ordering,
+    {
+        RangeMut { inner: self.map.range_mut_by(cmp) }
     }
 
     /// Gets the entry that a comparator function finds in the set, for in-place
@@ -781,6 +844,55 @@ impl<T> ExactSizeIterator for IterMut<'_, T> {
 }
 
 impl<T> FusedIterator for IterMut<'_, T> {}
+
+/// A mutable iterator over a sub-range of the items of a `BTree`, in ascending
+/// order.
+///
+/// This `struct` is created by the [`range_mut`] method on [`BTree`]. See its
+/// documentation for more.
+///
+/// [`range_mut`]: BTree::range_mut
+#[must_use = "iterators are lazy and do nothing unless consumed"]
+pub struct RangeMut<'a, T> {
+    inner: MapRangeMut<'a, (), T>,
+}
+
+impl<T> Default for RangeMut<'_, T> {
+    fn default() -> Self {
+        Self { inner: MapRangeMut::default() }
+    }
+}
+
+// Like `IterMut`, this doesn't print the remaining elements to avoid the risk
+// that we create a shared reference to memory that the caller has a mutable
+// reference to (https://github.com/rust-lang/rust/issues/167157).
+impl<T> fmt::Debug for RangeMut<'_, T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RangeMut").finish_non_exhaustive()
+    }
+}
+
+impl<'a, T> Iterator for RangeMut<'a, T> {
+    type Item = &'a mut T;
+
+    #[inline]
+    fn next(&mut self) -> Option<&'a mut T> {
+        self.inner.next().map(|((), value)| value)
+    }
+
+    fn last(self) -> Option<&'a mut T> {
+        self.inner.last().map(|((), value)| value)
+    }
+}
+
+impl<T> DoubleEndedIterator for RangeMut<'_, T> {
+    #[inline]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.inner.next_back().map(|((), value)| value)
+    }
+}
+
+impl<T> FusedIterator for RangeMut<'_, T> {}
 
 /// An owning iterator over the items of a `BTree` in ascending order.
 ///

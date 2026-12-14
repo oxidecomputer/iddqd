@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    BTree, Entry, IterMut, Range,
+    BTree, Entry, Range, RangeMut,
     testing::crash_test::{CrashTestDummy, Panic},
 };
 use hegel::{TestCase, generators as gs};
@@ -222,7 +222,7 @@ fn iter_mut_refs_coexist() {
 /// Formatting an `IterMut` must not create a shared reference to memory to
 /// which a mutable ref already exists. See
 /// https://github.com/rust-lang/rust/issues/167157.
-fn write_format_write(held: &mut usize, iter: &IterMut<'_, usize>) -> String {
+fn write_format_write(held: &mut usize, iter: &dyn Debug) -> String {
     *held += 1000;
     let formatted = format!("{iter:?}");
     *held += 1000;
@@ -323,6 +323,72 @@ fn range_traversals<T: Debug + PartialEq>(range: Range<'_, T>) -> Vec<&T> {
     forward
 }
 
+/// Takes every element of `range`, from the front when `from_front(step)` is
+/// true and from the back otherwise, and returns all of the references at once,
+/// in ascending order. Panics if any element is returned twice.
+///
+/// This function writes to each reference as soon as it is returned. This
+/// allows Tree Borrows to detect mutable aliasing violations.
+fn range_mut_refs<'a, T, F>(
+    mut range: RangeMut<'a, T>,
+    mut from_front: F,
+) -> Vec<&'a mut T>
+where
+    T: Copy,
+    F: FnMut(usize) -> bool,
+{
+    let mut front = Vec::new();
+    let mut back = Vec::new();
+    for step in 0.. {
+        let item = if from_front(step) {
+            range.next().map(|item| front.push(write_same(item)))
+        } else {
+            range.next_back().map(|item| back.push(write_same(item)))
+        };
+        if item.is_none() {
+            break;
+        }
+    }
+    assert!(range.next().is_none() && range.next_back().is_none());
+    front.extend(back.into_iter().rev());
+
+    let mut addresses: Vec<*const T> =
+        front.iter().map(|item| ptr::from_ref::<T>(item)).collect();
+    addresses.sort_unstable();
+    addresses.dedup();
+    assert_eq!(addresses.len(), front.len(), "no element is returned twice");
+    front
+}
+
+fn write_same<T: Copy>(item: &mut T) -> &mut T {
+    let mut value = *item;
+    mem::swap(item, &mut value);
+    item
+}
+
+const CYCLE: [Ordering; 3] =
+    [Ordering::Less, Ordering::Greater, Ordering::Equal];
+
+fn cycling_cmp(offset: usize) -> impl FnMut(&usize) -> Ordering {
+    let mut calls = offset;
+    move |_| {
+        let ord = CYCLE[calls % CYCLE.len()];
+        calls += 1;
+        ord
+    }
+}
+
+// Like std's `test_range_finding_ill_order_in_range_ord`, this is
+// consistent for its first call and reversed after that.
+fn flipping_cmp() -> impl FnMut(&usize) -> Ordering {
+    let mut calls = 0;
+    move |value| {
+        let ord = cmp_30_to_60(value);
+        calls += 1;
+        if calls > 1 { ord.reverse() } else { ord }
+    }
+}
+
 #[test]
 fn range_comparator_refs_outlive_call() {
     let tree = height_2_tree();
@@ -346,27 +412,9 @@ fn range_comparator_refs_outlive_call() {
 fn range_lawless_cmp() {
     let tree = height_2_tree();
 
-    let cycle = [Ordering::Less, Ordering::Greater, Ordering::Equal];
-    let cycling = |offset: usize| {
-        let mut calls = offset;
-        move |_: &usize| {
-            let ord = cycle[calls % cycle.len()];
-            calls += 1;
-            ord
-        }
-    };
-    // Like std's `test_range_finding_ill_order_in_range_ord`, this is
-    // consistent for its first call and reversed after that.
-    let mut flipping_calls = 0;
-    let flipping = move |value: &usize| {
-        let ord = cmp_30_to_60(value);
-        flipping_calls += 1;
-        if flipping_calls > 1 { ord.reverse() } else { ord }
-    };
-
-    let ranges = (0..cycle.len())
-        .map(|offset| tree.range(cycling(offset)))
-        .chain(iter::once(tree.range(flipping)));
+    let ranges = (0..CYCLE.len())
+        .map(|offset| tree.range(cycling_cmp(offset)))
+        .chain(iter::once(tree.range(flipping_cmp())));
     for range in ranges {
         let items = range_traversals(range);
         for pair in items.windows(2) {
@@ -428,6 +476,92 @@ fn range_boundaries() {
     }
 }
 
+#[test]
+fn range_mut_refs_coexist() {
+    let mut emptied = BTree::new();
+    insert(&mut emptied, 0);
+    remove(&mut emptied, &0);
+    let mut leaf = BTree::new();
+    for value in 0..5 {
+        insert(&mut leaf, value);
+    }
+    let trees = [
+        (BTree::new(), None),
+        (emptied, Some(0)),
+        (leaf, Some(0)),
+        (height_2_tree(), Some(2)),
+    ];
+
+    for (mut tree, height) in trees {
+        assert_eq!(tree.map.height(), height);
+        let original: Vec<usize> = tree.iter().copied().collect();
+        let len = tree.len();
+        let mut cases: Vec<
+            Box<dyn Fn() -> Box<dyn FnMut(&usize) -> Ordering>>,
+        > = vec![
+            Box::new(|| Box::new(|_| Ordering::Less)),
+            Box::new(|| Box::new(|_| Ordering::Equal)),
+            Box::new(|| Box::new(|_| Ordering::Greater)),
+            Box::new(|| Box::new(cmp_30_to_60)),
+            Box::new(|| Box::new(flipping_cmp())),
+        ];
+        for offset in 0..CYCLE.len() {
+            cases.push(Box::new(move || Box::new(cycling_cmp(offset))));
+        }
+        // Under Miri, only a few of these run, to keep the runtime reasonable.
+        // In the height-2 tree, 13 is in an internal node at height 1 and 48 is
+        // in the root, so their ranges start and end at an internal element. 0
+        // and `len - 1` are in leaves.
+        let ks: Vec<usize> = if cfg!(miri) {
+            let mut ks = vec![0, 13, 48, len.saturating_sub(1)];
+            ks.retain(|k| *k < len);
+            ks.dedup();
+            ks
+        } else {
+            (0..len).collect()
+        };
+        for k in ks {
+            cases.push(Box::new(move || Box::new(move |value| value.cmp(&k))));
+        }
+
+        for make_cmp in &cases {
+            let expected: Vec<usize> =
+                tree.range(make_cmp()).copied().collect();
+            // Alternate between the front and the back, then take everything
+            // from the front, then everything from the back.
+            let patterns: [&dyn Fn(usize) -> bool; 3] =
+                [&|step| step % 2 == 0, &|_| true, &|_| false];
+            for from_front in patterns {
+                let mut refs =
+                    range_mut_refs(tree.range_mut(make_cmp()), from_front);
+                for item in &mut refs {
+                    **item += 1000;
+                }
+                let values: Vec<usize> =
+                    refs.iter().map(|item| **item - 1000).collect();
+                assert_eq!(values, expected);
+                for item in refs {
+                    *item -= 1000;
+                }
+                check(&tree);
+                assert_eq!(tree.iter().copied().collect::<Vec<_>>(), original);
+            }
+        }
+    }
+}
+
+#[test]
+fn range_mut_debug_with_outstanding_refs() {
+    let mut tree = height_2_tree();
+    let mut range = tree.range_mut(cmp_30_to_60);
+    let front = range.next().unwrap();
+    assert_eq!(write_format_write(front, &range), "RangeMut { .. }");
+    let back = range.next_back().unwrap();
+    assert_eq!(write_format_write(back, &range), "RangeMut { .. }");
+    assert_eq!(*front, 2030);
+    assert_eq!(*back, 2059);
+}
+
 const MAX_VALUE: u32 = 300;
 
 fn draw_random_value(tc: &TestCase) -> u32 {
@@ -454,6 +588,31 @@ fn draw_bound(tc: &TestCase, naive: &NaiveSet<u32>) -> Bound<u32> {
         0 => Bound::Unbounded,
         1 => Bound::Included(draw_lookup_value(tc, naive)),
         _ => Bound::Excluded(draw_lookup_value(tc, naive)),
+    }
+}
+
+fn bounds_cmp(
+    start: Bound<u32>,
+    end: Bound<u32>,
+) -> impl Fn(&u32) -> Ordering + Copy {
+    move |value| {
+        let below_start = match start {
+            Bound::Included(start) => *value < start,
+            Bound::Excluded(start) => *value <= start,
+            Bound::Unbounded => false,
+        };
+        let above_end = match end {
+            Bound::Included(end) => *value > end,
+            Bound::Excluded(end) => *value >= end,
+            Bound::Unbounded => false,
+        };
+        if below_start {
+            Ordering::Less
+        } else if above_end {
+            Ordering::Greater
+        } else {
+            Ordering::Equal
+        }
     }
 }
 
@@ -516,25 +675,7 @@ impl BTreeMachine {
     fn range(&mut self, tc: TestCase) {
         let start = draw_bound(&tc, &self.naive);
         let end = draw_bound(&tc, &self.naive);
-        let cmp = |value: &u32| {
-            let below_start = match start {
-                Bound::Included(start) => *value < start,
-                Bound::Excluded(start) => *value <= start,
-                Bound::Unbounded => false,
-            };
-            let above_end = match end {
-                Bound::Included(end) => *value > end,
-                Bound::Excluded(end) => *value >= end,
-                Bound::Unbounded => false,
-            };
-            if below_start {
-                Ordering::Less
-            } else if above_end {
-                Ordering::Greater
-            } else {
-                Ordering::Equal
-            }
-        };
+        let cmp = bounds_cmp(start, end);
 
         let range = self.tree.range(cmp);
         let expected: Vec<&u32> = self
@@ -545,6 +686,56 @@ impl BTreeMachine {
         assert_eq!(range.clone().last(), expected.last().copied());
         assert_eq!(format!("{range:?}"), format!("{expected:?}"));
         assert_eq!(range_traversals(range), expected);
+    }
+
+    #[rule]
+    fn range_mut(&mut self, tc: TestCase) {
+        let start = draw_bound(&tc, &self.naive);
+        let end = draw_bound(&tc, &self.naive);
+        let cmp = bounds_cmp(start, end);
+        let expected: Vec<u32> = self
+            .naive
+            .iter()
+            .filter(|value| (start, end).contains(value))
+            .copied()
+            .collect();
+
+        assert_eq!(
+            self.tree.range_mut(cmp).last().copied(),
+            expected.last().copied(),
+        );
+        let patterns: [&dyn Fn(usize) -> bool; 3] =
+            [&|_| true, &|_| false, &|step| step % 2 == 0];
+        for from_front in patterns {
+            let refs = range_mut_refs(self.tree.range_mut(cmp), from_front);
+            let values: Vec<u32> = refs.iter().map(|value| **value).collect();
+            assert_eq!(values, expected);
+        }
+
+        // Adding the same amount to every element of a range with an
+        // `Unbounded` end keeps the set in order. If the range does have an
+        // end, though, we can't do any offsetting.
+        let offset = match end {
+            Bound::Unbounded => tc.draw(gs::integers::<u32>().max_value(1000)),
+            Bound::Included(_) | Bound::Excluded(_) => 0,
+        };
+        let refs =
+            range_mut_refs(self.tree.range_mut(cmp), |step| step % 2 == 0);
+        for value in refs {
+            *value += offset;
+        }
+        self.naive = self
+            .naive
+            .iter()
+            .map(|value| {
+                if (start, end).contains(value) {
+                    value + offset
+                } else {
+                    *value
+                }
+            })
+            .collect();
+        check(&self.tree);
     }
 
     #[rule]
