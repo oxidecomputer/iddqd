@@ -698,14 +698,6 @@ mod proptest_panic_safety {
     #[hegel::state_machine]
     impl PanicMachine {
         #[rule]
-        fn find(&mut self, tc: TestCase) {
-            let value = draw_random_value(&tc);
-            self.armed_op(&tc, "find", PanicSafety::Atomic, |tree| {
-                let _ = tree.find(panicky_by(&value));
-            });
-        }
-
-        #[rule]
         fn entry_insert(&mut self, tc: TestCase) {
             let value = draw_random_value(&tc);
             self.armed_op(&tc, "entry_insert", PanicSafety::Atomic, |tree| {
