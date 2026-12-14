@@ -2,6 +2,7 @@
 //!
 //! For more information, see [`IdOrdMap`].
 
+mod cmp_key;
 #[cfg(feature = "daft")]
 mod daft_impls;
 mod entry;
@@ -17,6 +18,7 @@ mod serde_impls;
 mod tables;
 pub(crate) mod trait_defs;
 
+pub use cmp_key::CmpKey;
 #[cfg(feature = "daft")]
 pub use daft_impls::Diff;
 pub use entry::{Entry, OccupiedEntry, VacantEntry};

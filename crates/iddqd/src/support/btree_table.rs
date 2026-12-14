@@ -185,37 +185,46 @@ impl MapBTreeTable {
         // compares the bound to the key. That's the reverse of what
         // `BTree::range` wants, so flip the direction. For example, a key is
         // below `Included(q)` when `q.compare(&key)` returns `Greater`.
-        self.items
-            .range(|&stored| {
-                let key = lookup(stored);
-                let before_start = match start {
-                    Bound::Included(q) => match q.compare(&key) {
-                        Ordering::Less | Ordering::Equal => false,
-                        Ordering::Greater => true,
-                    },
-                    Bound::Excluded(q) => match q.compare(&key) {
-                        Ordering::Less => false,
-                        Ordering::Equal | Ordering::Greater => true,
-                    },
-                    Bound::Unbounded => false,
-                };
-                if before_start {
-                    return Ordering::Less;
-                }
-                let after_end = match end {
-                    Bound::Included(q) => match q.compare(&key) {
-                        Ordering::Less => true,
-                        Ordering::Equal | Ordering::Greater => false,
-                    },
-                    Bound::Excluded(q) => match q.compare(&key) {
-                        Ordering::Less | Ordering::Equal => true,
-                        Ordering::Greater => false,
-                    },
-                    Bound::Unbounded => false,
-                };
-                if after_end { Ordering::Greater } else { Ordering::Equal }
-            })
-            .copied()
+        self.range_by(|stored| {
+            let key = lookup(stored);
+            let before_start = match start {
+                Bound::Included(q) => match q.compare(&key) {
+                    Ordering::Less | Ordering::Equal => false,
+                    Ordering::Greater => true,
+                },
+                Bound::Excluded(q) => match q.compare(&key) {
+                    Ordering::Less => false,
+                    Ordering::Equal | Ordering::Greater => true,
+                },
+                Bound::Unbounded => false,
+            };
+            if before_start {
+                return Ordering::Less;
+            }
+            let after_end = match end {
+                Bound::Included(q) => match q.compare(&key) {
+                    Ordering::Less => true,
+                    Ordering::Equal | Ordering::Greater => false,
+                },
+                Bound::Excluded(q) => match q.compare(&key) {
+                    Ordering::Less | Ordering::Equal => true,
+                    Ordering::Greater => false,
+                },
+                Bound::Unbounded => false,
+            };
+            if after_end { Ordering::Greater } else { Ordering::Equal }
+        })
+    }
+
+    /// Returns the indexes indicated by `cmp` to be in the range, in key order.
+    ///
+    /// `cmp` is only called during this call. The returned iterator walks the
+    /// tree without calling it.
+    pub(crate) fn range_by<F>(&self, mut cmp: F) -> Range<'_>
+    where
+        F: FnMut(ItemIndex) -> Ordering,
+    {
+        self.items.range(|&stored| cmp(stored)).copied()
     }
 
     pub(crate) fn prepare_insert<K, Q, F>(

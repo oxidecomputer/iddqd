@@ -19,6 +19,7 @@ use iddqd_test_utils::{
 };
 use std::{
     borrow::Cow,
+    cmp::Ordering,
     collections::VecDeque,
     ops::{Bound, Deref, RangeBounds},
     path::{Path, PathBuf},
@@ -394,6 +395,24 @@ impl DrawnRange {
             )),
         }
     }
+
+    fn compare_key(&self, key: &TestKey1<'_>) -> Ordering {
+        let (start, end) = self.bounds();
+        let before_start = match start {
+            Bound::Included(start) => *key < TestKey1::new(&start),
+            Bound::Excluded(start) => *key <= TestKey1::new(&start),
+            Bound::Unbounded => false,
+        };
+        if before_start {
+            return Ordering::Less;
+        }
+        let after_end = match end {
+            Bound::Included(end) => *key > TestKey1::new(&end),
+            Bound::Excluded(end) => *key >= TestKey1::new(&end),
+            Bound::Unbounded => false,
+        };
+        if after_end { Ordering::Greater } else { Ordering::Equal }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -443,6 +462,23 @@ where
     }
     assert!(expected.is_empty(), "range ended early, expected {expected:?}");
     items
+}
+
+fn write_through_yielded(
+    yielded: Vec<id_ord_map::RefMut<'_, TestItem>>,
+    naive: &mut NaiveMap,
+) {
+    // These writes check that changes made through `range_mut` and
+    // `range_by_mut` reach the map. Appending to the value always changes it,
+    // so a lost write can't go unnoticed.
+    for mut item in yielded {
+        item.value.push('+');
+        naive
+            .get1_mut(item.key1)
+            .expect("an item yielded by a mutable range is in the naive map")
+            .value
+            .push('+');
+    }
 }
 
 struct IdOrdMapMachine {
@@ -734,18 +770,26 @@ impl IdOrdMapMachine {
         let iter = drawn.range_mut(&mut self.map);
         let yielded =
             walk_range(iter, &directions, drawn.naive_items(&self.naive));
+        write_through_yielded(yielded, &mut self.naive);
+        self.check_valid(CompactnessChange::NoChange);
+    }
 
-        // These writes check that changes made through `range_mut` reach the
-        // map. Appending to the value always changes it, so a lost write can't
-        // go unnoticed.
-        for mut item in yielded {
-            item.value.push('+');
-            self.naive
-                .get1_mut(item.key1)
-                .expect("an item yielded by range_mut is in the naive map")
-                .value
-                .push('+');
-        }
+    #[rule]
+    fn range_by(&mut self, tc: TestCase) {
+        let drawn = DrawnRange::draw(&tc, &self.naive);
+        let directions = draw_directions(&tc);
+        let iter = self.map.range_by(|key| drawn.compare_key(&key));
+        walk_range(iter, &directions, drawn.naive_items(&self.naive));
+    }
+
+    #[rule]
+    fn range_by_mut(&mut self, tc: TestCase) {
+        let drawn = DrawnRange::draw(&tc, &self.naive);
+        let directions = draw_directions(&tc);
+        let iter = self.map.range_by_mut(|key| drawn.compare_key(&key));
+        let yielded =
+            walk_range(iter, &directions, drawn.naive_items(&self.naive));
+        write_through_yielded(yielded, &mut self.naive);
         self.check_valid(CompactnessChange::NoChange);
     }
 
@@ -1409,6 +1453,46 @@ fn borrowed_item_mutation_non_static() {
         item.key2 = Cow::Borrowed(b"range_mut");
     }
     assert_eq!(&*map.get(foo_key.as_str()).unwrap().key2, b"range_mut");
+
+    let range_by_keys: Vec<&str> = map
+        .range_by(|key| key.cmp(foo_key.as_str()))
+        .map(|item| item.key1)
+        .collect();
+    assert_eq!(range_by_keys, ["foo"]);
+
+    for mut item in map.range_by_mut(|key| key.cmp(foo_key.as_str())) {
+        item.key2 = Cow::Borrowed(b"range_by_mut");
+    }
+    assert_eq!(&*map.get(foo_key.as_str()).unwrap().key2, b"range_by_mut");
+
+    let mut by_ref = |key: id_ord_map::CmpKey<'_, BorrowedItem<'_>>| {
+        key.cmp(foo_key.as_str())
+    };
+    for mut item in map.range_by_mut(&mut by_ref) {
+        item.key2 = Cow::Borrowed(b"by_ref");
+    }
+    assert_eq!(&*map.get(foo_key.as_str()).unwrap().key2, b"by_ref");
+
+    type BoxedCmp<'c, 'x> = Box<
+        dyn for<'k> FnMut(id_ord_map::CmpKey<'k, BorrowedItem<'x>>) -> Ordering
+            + 'c,
+    >;
+    let boxed: BoxedCmp<'_, '_> = Box::new(|key| key.cmp(foo_key.as_str()));
+    for mut item in map.range_by_mut(boxed) {
+        item.key2 = Cow::Borrowed(b"boxed");
+    }
+    assert_eq!(&*map.get(foo_key.as_str()).unwrap().key2, b"boxed");
+
+    fn forward<'x, F>(map: &mut IdOrdMap<BorrowedItem<'x>>, mut cmp: F)
+    where
+        F: for<'k> FnMut(id_ord_map::CmpKey<'k, BorrowedItem<'x>>) -> Ordering,
+    {
+        for mut item in map.range_by_mut(&mut cmp) {
+            item.key2 = Cow::Borrowed(b"forwarded");
+        }
+    }
+    forward(&mut map, |key| key.cmp(foo_key.as_str()));
+    assert_eq!(&*map.get(foo_key.as_str()).unwrap().key2, b"forwarded");
 }
 
 mod macro_tests {

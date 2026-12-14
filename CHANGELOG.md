@@ -3,6 +3,14 @@
 <!-- next-header -->
 ## Unreleased - ReleaseDate
 
+### Added
+
+- `IdOrdMap::range_by` and `IdOrdMap::range_by_mut`, which are range queries where the range is chosen by a closure rather than by a pair of bounds. The closure is given a key and is expected to return `Less`, `Equal` or `Greater` to say whether the key is below, in or above the range.
+
+  These methods are designed particularly for prefix queries on compound keys. For example, if the key is `(rack, serial)` where each is a string, `map.range_by_mut(|key| key.0.cmp("r3"))` yields every item in rack `r3`.
+
+- `id_ord_map::CmpKey`, the wrapper through which the closure receives each key. It dereferences to the key, so the key's fields and methods are reachable through it.
+
 ## [0.5.3] - 2026-12-14
 
 ### Added

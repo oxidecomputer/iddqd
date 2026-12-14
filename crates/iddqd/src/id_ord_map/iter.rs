@@ -117,11 +117,12 @@ impl<'a, T: IdOrdItem> FusedIterator for IterMut<'a, T> {}
 
 /// An iterator over a sub-range of items in an [`IdOrdMap`].
 ///
-/// This `struct` is created by the [`range`] method on [`IdOrdMap`]. See its
-/// documentation for more.
+/// This `struct` is created by the [`range`] and [`range_by`] methods on
+/// [`IdOrdMap`]. See their documentation for more.
 ///
-/// [`IdOrdMap`]: crate::IdOrdMap
 /// [`range`]: crate::IdOrdMap::range
+/// [`range_by`]: crate::IdOrdMap::range_by
+/// [`IdOrdMap`]: crate::IdOrdMap
 #[derive(Clone, Debug)]
 pub struct Range<'a, T: IdOrdItem> {
     items: &'a ItemSet<T, Global>,
@@ -167,11 +168,12 @@ impl<T: IdOrdItem> FusedIterator for Range<'_, T> {}
 ///
 /// This iterator returns [`RefMut`] instances.
 ///
-/// This `struct` is created by the [`range_mut`] method on [`IdOrdMap`]. See
-/// its documentation for more.
+/// This `struct` is created by the [`range_mut`] and [`range_by_mut`] methods
+/// on [`IdOrdMap`]. See their documentation for more.
 ///
 /// [`IdOrdMap`]: crate::IdOrdMap
 /// [`range_mut`]: crate::IdOrdMap::range_mut
+/// [`range_by_mut`]: crate::IdOrdMap::range_by_mut
 #[derive(Debug)]
 pub struct RangeMut<'a, T: IdOrdItem> {
     items: ItemSlotsPtr<'a, T>,
@@ -181,8 +183,9 @@ pub struct RangeMut<'a, T: IdOrdItem> {
 
 impl<'a, T: IdOrdItem> RangeMut<'a, T> {
     // Taking an already-built `btree_table::Range`, rather than the bounds,
-    // means `BTree::range` (and every call to the user's `Ord`) is over before
-    // `items` is borrowed mutably and before any `RefMut` exists.
+    // means `BTree::range` (and every call to the user's `Ord` or the
+    // `range_by_mut` closure) is over before `items` is borrowed mutably and
+    // before any `RefMut` exists.
     pub(super) fn new(
         items: &'a mut ItemSet<T, Global>,
         tables: &'a IdOrdMapTables,
@@ -208,9 +211,8 @@ impl<'a, T: IdOrdItem> Iterator for RangeMut<'a, T> {
         // * no two entries hold the same index (the no-duplicate invariant in
         //   the `btree_table` module docs).
         //
-        // The user's `Ord` is not called at any point, since iteration is
-        // structural. (`IdOrdMap::range_mut` only called it to find the range,
-        // before `self.items` was created.)
+        // The user's `Ord` or comparator closure is not called at any point,
+        // since iteration is structural.
         Some(unsafe { ref_mut_at(&mut self.items, self.tables, index) })
     }
 
