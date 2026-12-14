@@ -23,6 +23,11 @@ soteria_export_env
 repo_root="$(cd "$here/.." && pwd)"
 export CARGO_TARGET_DIR="${SOTERIA_TARGET_DIR:-$repo_root/target/soteria}"
 
+# The proofs need iddqd-btree's small nodes, so that their trees have several
+# levels while we're still able to run the proofs in a reasonable amount of
+# time.
+export RUSTC_FLAGS="${RUSTC_FLAGS:+$RUSTC_FLAGS,}--cfg=iddqd_btree_small_nodes"
+
 # Invoke the binary directly (as of 2026-06-11, the `cargo soteria`
 # cargo-subcommand wrapper seems to pass cargo's `soteria` as a stray
 # positional arg, which seems like a bug in cargo-soteria?)
