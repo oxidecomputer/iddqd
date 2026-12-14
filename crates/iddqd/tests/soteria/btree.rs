@@ -7,8 +7,9 @@ use crate::params::nondet_u8_below;
 use core::cmp::Ordering;
 use iddqd_btree::{BTree, Entry};
 
-// With 3 elements per node and 10 elements, we get a root with four leaves.
-const LAWFUL_LEN: u32 = 10;
+// With 3 elements per node and 13 elements inserted in ascending order, we get a
+// tree three levels deep. (12 elements still fit in two levels.)
+const LAWFUL_LEN: u32 = 13;
 
 // 13 is the fewest elements that give a tree three levels deep, so that the
 // range search descends through two internal nodes.
@@ -115,7 +116,7 @@ fn lawful_multilevel_roundtrip() {
         expected += 1;
     }
 
-    // 7 and 10 are coprime, so this visits every value once, in an order that
+    // 7 and 13 are coprime, so this visits every value once, in an order that
     // jumps around the tree.
     for step in 0..LAWFUL_LEN {
         remove_lawful(&mut tree, (step * 7 + 3) % LAWFUL_LEN);
@@ -142,7 +143,7 @@ fn lawful_multilevel_teardown() {
 
     tree.retain(|value| *value % 2 == 0);
     soteria::assert(
-        tree.len() == (LAWFUL_LEN as usize) / 2,
+        tree.len() == (LAWFUL_LEN as usize).div_ceil(2),
         "retain kept the even values",
     );
     check_len(&tree);
