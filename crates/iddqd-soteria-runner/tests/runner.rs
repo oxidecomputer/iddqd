@@ -89,6 +89,9 @@ test_module!(btree {
     lawful_multilevel_teardown,
     lawful_symbolic_insert_remove,
     lawless_sequence_multilevel,
+    lawless_range_multilevel,
+    lawless_range_mut_multilevel,
+    lawful_symbolic_range,
 });
 
 test_module!(bi_hash_map {

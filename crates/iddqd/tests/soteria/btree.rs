@@ -3,11 +3,16 @@
 //! Under `cfg(soteria)`, iddqd-btree's nodes have up to 3 elements, not 11, so
 //! we only need a handful of elements to exercise the split/merge/steal paths.
 
+use crate::params::nondet_u8_below;
 use core::cmp::Ordering;
 use iddqd_btree::{BTree, Entry};
 
-// With 3 elements per node and 10 elements, we get a tree three levels deep.
+// With 3 elements per node and 10 elements, we get a root with four leaves.
 const LAWFUL_LEN: u32 = 10;
+
+// 13 is the fewest elements that give a tree three levels deep, so that the
+// range search descends through two internal nodes.
+const SYMBOLIC_RANGE_LEN: u32 = 13;
 
 // With 3 elements per node and 4 elements, we get a root with two leaves.
 const LAWLESS_SEED_LEN: u32 = 4;
@@ -77,8 +82,9 @@ fn check_len(tree: &BTree<u32>) {
     soteria::assert(count == tree.len(), "iteration visits len elements");
 }
 
-/// With a lawful comparator and concrete values, a tree three levels deep
-/// behaves like an ordered set through inserts, lookups and removals.
+/// With a lawful comparator and concrete values, a tree with a root over
+/// several leaves behaves like an ordered set through inserts, lookups and
+/// removals.
 #[soteria::test]
 fn lawful_multilevel_roundtrip() {
     let mut tree: BTree<u32> = BTree::new();
@@ -119,7 +125,7 @@ fn lawful_multilevel_roundtrip() {
 }
 
 /// Tests that the operations that visit or tear down a whole tree are sound on
-/// a tree three levels deep:
+/// a tree with a root over several leaves:
 ///
 /// * `iter_mut`.
 /// * `retain`.
@@ -156,8 +162,9 @@ fn lawful_multilevel_teardown() {
     drop(seeded(LAWFUL_LEN));
 }
 
-/// Tests that inserting a symbolic value into a tree three levels deep, then
-/// removing a symbolic value, is sound regardless of where the two land.
+/// Tests that inserting a symbolic value into a tree with a root over several
+/// leaves, then removing a symbolic value, is sound regardless of where the two
+/// land.
 #[soteria::test]
 fn lawful_symbolic_insert_remove() {
     let mut tree: BTree<u32> = BTree::new();
@@ -210,6 +217,131 @@ fn lawless_sequence_multilevel() {
         }
         check_len(&tree);
     }
+
+    // Drop is slow under Soteria, and `lawful_multilevel_teardown` already
+    // covers it.
+    core::mem::forget(tree);
+}
+
+// A range over the seeded tree has at most `LAWLESS_SEED_LEN` elements, so if
+// we add 1 to it it'll always go past the end.
+const RANGE_STEPS: usize = LAWLESS_SEED_LEN as usize + 1;
+
+/// Establishes that `range` with a lawless comparator, driven from both ends in
+/// any order, yields distinct elements of the tree in ascending order and then
+/// stops.
+#[soteria::test]
+fn lawless_range_multilevel() {
+    let tree = seeded(LAWLESS_SEED_LEN);
+    let mut range = tree.range(|_| lawless());
+
+    // Every element must be above everything yielded from the front so far and
+    // below everything yielded from the back -- this makes the whole sequence
+    // strictly ascending.
+    let mut above: Option<u32> = None;
+    let mut below: Option<u32> = None;
+    let mut exhausted = false;
+    for _ in 0..RANGE_STEPS {
+        let from_back = nondet_u8_below(2) == 1;
+        let next = if from_back { range.next_back() } else { range.next() };
+        let Some(&value) = next else {
+            exhausted = true;
+            continue;
+        };
+        soteria::assert(!exhausted, "range stays exhausted");
+        soteria::assert(value < LAWLESS_SEED_LEN, "range yields tree elements");
+        if let Some(above) = above {
+            soteria::assert(above < value, "range yields ascending elements");
+        }
+        if let Some(below) = below {
+            soteria::assert(value < below, "range yields ascending elements");
+        }
+        if from_back {
+            below = Some(value);
+        } else {
+            above = Some(value);
+        }
+    }
+    soteria::assert(exhausted, "range ends");
+
+    // Drop is slow under Soteria, and `lawful_multilevel_teardown` already
+    // covers it.
+    core::mem::forget(tree);
+}
+
+/// Establishes that `range_mut` with a lawless comparator, driven from both
+/// ends in any order, never yields two mutable references to the same element.
+#[soteria::test]
+fn lawless_range_mut_multilevel() {
+    let mut tree = seeded(LAWLESS_SEED_LEN);
+    let mut range = tree.range_mut(|_| lawless());
+
+    let mut yielded: [Option<&mut u32>; RANGE_STEPS] =
+        [const { None }; RANGE_STEPS];
+    let mut exhausted = false;
+    for slot in &mut yielded {
+        *slot = if nondet_u8_below(2) == 1 {
+            range.next_back()
+        } else {
+            range.next()
+        };
+        let Some(value) = slot else {
+            exhausted = true;
+            continue;
+        };
+        // The tree holds 0..LAWLESS_SEED_LEN, and every yielded element is
+        // written to straight away, so an element that's yielded twice has
+        // already been written to.
+        soteria::assert(
+            **value < LAWLESS_SEED_LEN,
+            "range_mut never yields the same element twice",
+        );
+        // Under Tree Borrows, a `&mut` that's been written through is
+        // invalidated by any other access to its element, so this write lets
+        // Soteria catch the iterator reading or writing an element it has
+        // already handed out.
+        **value += 50;
+        soteria::assert(!exhausted, "range_mut stays exhausted");
+    }
+    soteria::assert(exhausted, "range_mut ends");
+
+    // Writing through every reference again, after the iterator has finished,
+    // checks that none of them was invalidated by a later step.
+    for value in yielded.into_iter().flatten() {
+        *value += 50;
+    }
+
+    // Drop is slow under Soteria, and `lawful_multilevel_teardown` already
+    // covers it.
+    core::mem::forget(tree);
+}
+
+/// Establishes that `range` with a lawful comparator over a symbolic range, on
+/// a tree three levels deep, yields exactly the elements in that range.
+#[soteria::test]
+fn lawful_symbolic_range() {
+    let tree = seeded(SYMBOLIC_RANGE_LEN);
+    let start = nondet_u32_below(SYMBOLIC_RANGE_LEN + 1);
+    let end = nondet_u32_below(SYMBOLIC_RANGE_LEN + 1);
+    let range = tree.range(|value| {
+        if *value < start {
+            Ordering::Less
+        } else if *value >= end {
+            Ordering::Greater
+        } else {
+            Ordering::Equal
+        }
+    });
+
+    let mut expected = start;
+    for value in range {
+        soteria::assert(*value == expected, "range yields the range in order");
+        expected += 1;
+    }
+    soteria::assert(
+        expected == start.max(end),
+        "range yields every element in the range",
+    );
 
     // Drop is slow under Soteria, and `lawful_multilevel_teardown` already
     // covers it.
