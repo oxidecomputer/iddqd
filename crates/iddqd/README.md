@@ -317,7 +317,8 @@ This is a soundness requirement.
 This crate is validated through a combination of:
 
 * Unit tests
-* Property-based tests using a naive map as an oracle
+* Model-based tests (stateful property-based tests) using a naive map as
+  the oracle
 * Unit and property-based tests for several kinds of pathological `Eq`,
   `Hash` and `Ord` implementations
 * Property-based tests for panic safety
@@ -381,6 +382,12 @@ This crate is no-std compatible, though [`alloc`] is required.
   database like [PostgreSQL](https://www.postgresql.org/). `iddqd` is a
   good fit for simple in-memory caches of data stored in these databases.
 
+* [`IdOrdMap`] uses a custom [`BTree`] provided by the lower-level
+  [`iddqd_btree`] crate. This is a low-level B-tree that supports external
+  comparators, similar to hashbrown’s [`HashTable`] except for ordered sets.
+  You can use [`BTree`] as a primitive to build your own data structures
+  with.
+
 ## Minimum supported Rust version (MSRV)
 
 This crate’s MSRV is **Rust 1.89**. In general we aim for 6 months of Rust
@@ -413,6 +420,9 @@ code](https://doomwiki.org/wiki/Doom_cheat_codes) in the classic video game
 [automatic replacement]: https://github.com/oxidecomputer/iddqd/blob/main/crates/iddqd-extended-examples/examples/typify-types.rs
 [`typify`]: https://crates.io/crates/typify
 [`dropshot`]: https://crates.io/crates/dropshot
+[`BTree`]: https://docs.rs/iddqd/0.5.2/iddqd_btree/btree/map/tree/struct.BTree.html "struct iddqd_btree::btree::map::tree::BTree"
+[`iddqd_btree`]: https://docs.rs/iddqd/0.5.2/iddqd_btree/index.html "mod iddqd_btree"
+[`HashTable`]: https://docs.rs/hashbrown/0.12.3/hashbrown/table/struct.HashTable.html "struct hashbrown::table::HashTable"
 <!-- cargo-sync-rdme ]] -->
 
 ## License

@@ -22,6 +22,12 @@ use core::{cmp::Ordering, hint, ptr};
 // leaf edge. `range_search` creates `front` at or before `back`, and each gap
 // between two neighboring elements has exactly one leaf edge, so the two always
 // end up meeting and don't cross each other.
+//
+// This invariant holds because the fields are private to this module, and the
+// only functions that build a `LeafRange` are `none`, `default`, `clone`,
+// `range_search` and `range_search_valmut`. The first two build an empty range,
+// and `clone` copies an existing one. Unsafe code relies on the invariant, so a
+// new constructor has to maintain it as well.
 pub(super) struct LeafRange<BorrowType, K, V> {
     front:
         Option<Handle<NodeRef<BorrowType, K, V, marker::Leaf>, marker::Edge>>,

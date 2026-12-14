@@ -143,6 +143,9 @@ impl<'a, K: 'a, V: 'a>
     ///
     /// The result is meaningful only if the tree is ordered consistently with
     /// `cmp`.
+    ///
+    /// Regardless of whether `cmp` is well-defined, an `Ok((node, lower,
+    /// upper))` has `lower < upper <= node.len()`.
     pub(super) fn search_tree_for_bifurcation<F>(
         mut self,
         cmp: &mut F,

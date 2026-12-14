@@ -47,8 +47,10 @@ impl<'a, T> DormantMutRef<'a, T> {
     ///
     /// # Safety
     ///
-    /// The reborrow must have ended, i.e., the reference returned by `new` and
-    /// all pointers and references derived from it, must not be used anymore.
+    /// The reborrow must have ended. No reference to the `T` itself that was
+    /// derived from the reference returned by `new` may be used anymore.
+    /// Pointers that were read out of the `T` and point elsewhere, such as node
+    /// handles, may still be used.
     pub(super) unsafe fn awaken(self) -> &'a mut T {
         // SAFETY: our own safety conditions imply this reference is again unique.
         unsafe { &mut *self.ptr.as_ptr() }
@@ -58,8 +60,10 @@ impl<'a, T> DormantMutRef<'a, T> {
     ///
     /// # Safety
     ///
-    /// The reborrow must have ended, i.e., the reference returned by `new` and
-    /// all pointers and references derived from it, must not be used anymore.
+    /// The reborrow must have ended. No reference to the `T` itself that was
+    /// derived from the reference returned by `new` may be used anymore.
+    /// Pointers that were read out of the `T` and point elsewhere, such as node
+    /// handles, may still be used.
     pub(super) unsafe fn reborrow(&mut self) -> &'a mut T {
         // SAFETY: our own safety conditions imply this reference is again unique.
         unsafe { &mut *self.ptr.as_ptr() }

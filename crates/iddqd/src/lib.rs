@@ -343,7 +343,8 @@
 //! This crate is validated through a combination of:
 //!
 //! * Unit tests
-//! * Property-based tests using a naive map as an oracle
+//! * Model-based tests (stateful property-based tests) using a naive map as
+//!   the oracle
 //! * Unit and property-based tests for several kinds of pathological `Eq`,
 //!   `Hash` and `Ord` implementations
 //! * Property-based tests for panic safety
@@ -407,6 +408,12 @@
 //!   database like [PostgreSQL](https://www.postgresql.org/). `iddqd` is a
 //!   good fit for simple in-memory caches of data stored in these databases.
 //!
+//! - [`IdOrdMap`] uses a custom [`BTree`] provided by the lower-level
+//!   [`iddqd_btree`] crate. This is a low-level B-tree that supports external
+//!   comparators, similar to hashbrown's [`HashTable`] except for ordered sets.
+//!   You can use [`BTree`] as a primitive to build your own data structures
+//!   with.
+//!
 //! # Minimum supported Rust version (MSRV)
 //!
 //! This crate's MSRV is **Rust 1.89**. In general we aim for 6 months of Rust
@@ -426,6 +433,8 @@
 //! [`typify`]: https://crates.io/crates/typify
 //! [`dropshot`]: https://crates.io/crates/dropshot
 //! [`Arbitrary`]: proptest::arbitrary::Arbitrary
+//! [`BTree`]: iddqd_btree::BTree
+//! [`HashTable`]: hashbrown::HashTable
 
 #![no_std]
 #![cfg_attr(doc_cfg, feature(doc_cfg))]

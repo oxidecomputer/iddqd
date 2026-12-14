@@ -45,8 +45,9 @@ use core::{cmp::Ordering, fmt, iter::FusedIterator};
 /// assert_eq!(tree.find(|stored| stored.cmp(&"durian")), None);
 /// ```
 ///
-/// An example showing external comparators. Here, the tree holds indexes into a
-/// separate array. (This is roughly how `iddqd` uses `BTree`.)
+/// An example showing a comparator that refers to external data. Here, the tree
+/// holds indexes into a separate array. (This is roughly how `iddqd` uses
+/// `BTree`.)
 ///
 /// ```
 /// use iddqd_btree::{BTree, Entry};

@@ -1,0 +1,24 @@
+error[E0277]: the trait bound `std::ops::RangeFrom<&Stash<'_>>: IntoKeyBounds<&str>` is not satisfied
+  --> tests/ui/invalid/id_ord_range_mut_bound_stash.rs:46:35
+   |
+46 |     for mut item in map.range_mut(&stash..) {
+   |                         --------- ^^^^^^^^ the trait `IntoKeyBounds<&str>` is not implemented for `std::ops::RangeFrom<&Stash<'_>>`
+   |                         |
+   |                         required by a bound introduced by this call
+   |
+help: the trait `IntoKeyBounds<&str>` is not implemented for `std::ops::RangeFrom<&Stash<'_>>`
+      but trait `IntoKeyBounds<&Stash<'_>>` is implemented for it
+  --> src/support/key_bounds.rs
+   |
+   | impl<K> IntoKeyBounds<K> for RangeFrom<K> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `Stash<'_>`, found `str`
+note: required by a bound in `IdOrdMap::<T>::range_mut`
+  --> src/id_ord_map/imp.rs
+   |
+   | impl<T: IdOrdItem> IdOrdMap<T> {
+...
+   |     pub fn range_mut<'k, R>(&mut self, range: R) -> RangeMut<'_, T>
+...
+   |         R: IntoKeyBounds<T::Key<'k>>,
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `IdOrdMap::<T>::range_mut`

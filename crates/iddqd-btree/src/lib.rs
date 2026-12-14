@@ -2,15 +2,17 @@
 //!
 //! This is a fork of std's [`BTreeMap`] (Rust 1.100.1, commit 20ddd0171) that
 //! allows for comparisons to be performed using a passed-in comparator
-//! function, as opposed to using the `Ord` trait. This is similar to:
+//! function, as opposed to using the [`Ord`] trait. This is similar to:
 //!
-//! * [`slice::binary_search_by`], which accepts an external comparator function.
-//! * hashbrown's [`HashTable`], which allows for the use of a passed-in hash function.
+//! * [`slice::binary_search_by`], which accepts an external comparator
+//!   function.
+//! * hashbrown's [`HashTable`], which allows for the use of a passed-in hash
+//!   function.
 //!
 //! # Motivation
 //!
 //! The standard library's [`BTreeMap`] (respectively, [`BTreeSet`]) require
-//! that the key (resp. item) type implement [`Ord`]. This is suitable for many
+//! that the key (resp., item) type implement [`Ord`]. This is suitable for many
 //! cases, but doesn't work where the comparison requires data not stored on the
 //! key type. The [`iddqd`] crate is one such use case, since its maps store
 //! data externally from the key type.
@@ -48,6 +50,27 @@
 //! assert_eq!(tree.find(|stored| stored.cmp(&"durian")), None);
 //! ```
 //!
+//! An example showing a comparator that refers to external data. Here, the tree
+//! holds indexes into a separate array. (This is roughly how [`iddqd`] uses
+//! `BTree`.)
+//!
+//! ```
+//! use iddqd_btree::{BTree, Entry};
+//!
+//! let names = ["cherry", "apple", "banana"];
+//!
+//! let mut by_name: BTree<usize> = BTree::new();
+//! for index in 0..names.len() {
+//!     let entry = by_name.entry(|&stored| names[stored].cmp(names[index]));
+//!     if let Entry::Vacant(entry) = entry {
+//!         entry.insert(index);
+//!     }
+//! }
+//!
+//! assert_eq!(by_name.iter().collect::<Vec<_>>(), [&1, &2, &0]);
+//! assert_eq!(by_name.find(|&stored| names[stored].cmp("banana")), Some(&2));
+//! ```
+//!
 //! # Unsafe code
 //!
 //! Like std's [`BTreeMap`], [`BTree`] uses a large amount of unsafe code
@@ -75,7 +98,7 @@
 //!   checker
 //! * Bounded formal verification for core invariants and UB using [Soteria]
 //! * LLM-driven adversarial review, via Google's [unsafe code review skill];
-//!   neither Claude Mythos 5.2 and GPT-6 Sol found any unsoundness
+//!   neither Claude Mythos 5.2 nor GPT-6 Sol found any unsoundness
 //!
 //! Transitively, through the corresponding tests in `iddqd`, the following are
 //! also validated:

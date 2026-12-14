@@ -521,6 +521,12 @@ impl<'a, K, V, Type> NodeRef<marker::Mut<'a>, K, V, Type> {
     /// Because mutable pointers can roam anywhere around the tree, the returned
     /// pointer can easily be used to make the original pointer dangling, out of
     /// bounds, or invalid under stacked borrow rules.
+    ///
+    /// # Safety
+    ///
+    /// While the returned node, or anything derived from it, is in use, the
+    /// original node must not be used, and no `&mut V` obtained through either
+    /// may be live while the other is reborrowed as `Immut`.
     // FIXME(@gereeter) consider adding yet another type parameter to `NodeRef`
     // that restricts the use of navigation methods on reborrowed pointers,
     // preventing this unsafety.
@@ -1014,7 +1020,9 @@ impl<'b, K, V>
     ///    out. A caller that uses a higher-ranked `cmp` meets this requirement
     ///    for the `&V`s that `cmp` was provided.
     /// 3. `'a` is unbounded, so the caller must tie it to its unique borrow.
-    /// 4. The caller must make sure the handles never visit the same KV.
+    /// 4. The caller must make sure that the handles converted here, and every
+    ///    handle derived from them, are used to produce a `&mut V` for any
+    ///    given KV at most once in total.
     pub(super) unsafe fn into_valmut<'a>(
         self,
     ) -> Handle<NodeRef<marker::ValMut<'a>, K, V, marker::Leaf>, marker::Edge>
@@ -2152,7 +2160,10 @@ pub(super) mod marker {
     unsafe impl<'a> ImmutReborrow for Immut<'a> {}
     // SAFETY: The reborrow borrows the `Mut` node for as long as it lives, and
     // getting a `&mut V` either requires a mutable borrow of the node or
-    // consumes it.
+    // consumes it. A second `Mut` handle to the same node can only come from
+    // `reborrow_mut`, and its safety contract requires that no `&mut V`
+    // obtained through one handle is live while the other is reborrowed as
+    // `Immut`.
     unsafe impl<'a> ImmutReborrow for Mut<'a> {}
 
     pub(crate) enum KV {}

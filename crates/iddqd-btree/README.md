@@ -12,15 +12,17 @@ A low-level ordered set with support for external comparators.
 
 This is a fork of std’s [`BTreeMap`] (Rust 1.100.1, commit 20ddd0171) that
 allows for comparisons to be performed using a passed-in comparator
-function, as opposed to using the `Ord` trait. This is similar to:
+function, as opposed to using the [`Ord`] trait. This is similar to:
 
-* [`slice::binary_search_by`], which accepts an external comparator function.
-* hashbrown’s [`HashTable`], which allows for the use of a passed-in hash function.
+* [`slice::binary_search_by`], which accepts an external comparator
+  function.
+* hashbrown’s [`HashTable`], which allows for the use of a passed-in hash
+  function.
 
 ## Motivation
 
 The standard library’s [`BTreeMap`] (respectively, [`BTreeSet`]) require
-that the key (resp. item) type implement [`Ord`]. This is suitable for many
+that the key (resp., item) type implement [`Ord`]. This is suitable for many
 cases, but doesn’t work where the comparison requires data not stored on the
 key type. The [`iddqd`] crate is one such use case, since its maps store
 data externally from the key type.
@@ -58,6 +60,27 @@ assert_eq!(tree.find(|stored| stored.cmp(&"banana")), Some(&"banana"));
 assert_eq!(tree.find(|stored| stored.cmp(&"durian")), None);
 ````
 
+An example showing a comparator that refers to external data. Here, the tree
+holds indexes into a separate array. (This is roughly how [`iddqd`] uses
+`BTree`.)
+
+````rust
+use iddqd_btree::{BTree, Entry};
+
+let names = ["cherry", "apple", "banana"];
+
+let mut by_name: BTree<usize> = BTree::new();
+for index in 0..names.len() {
+    let entry = by_name.entry(|&stored| names[stored].cmp(names[index]));
+    if let Entry::Vacant(entry) = entry {
+        entry.insert(index);
+    }
+}
+
+assert_eq!(by_name.iter().collect::<Vec<_>>(), [&1, &2, &0]);
+assert_eq!(by_name.find(|&stored| names[stored].cmp("banana")), Some(&2));
+````
+
 ## Unsafe code
 
 Like std’s [`BTreeMap`], [`BTree`] uses a large amount of unsafe code
@@ -85,7 +108,7 @@ so is not susceptible to this unsoundness.
   checker
 * Bounded formal verification for core invariants and UB using [Soteria]
 * LLM-driven adversarial review, via Google’s [unsafe code review skill];
-  neither Claude Mythos 5.2 and GPT-6 Sol found any unsoundness
+  neither Claude Mythos 5.2 nor GPT-6 Sol found any unsoundness
 
 Transitively, through the corresponding tests in `iddqd`, the following are
 also validated:
@@ -99,10 +122,10 @@ internal [`BTree`] state and result in panics, but should never cause UB.
 For more information on our validation philosophy, see [this Oxide blog entry].
 
 [`BTreeMap`]: https://doc.rust-lang.org/stable/alloc/collections/btree/map/struct.BTreeMap.html "struct alloc::collections::btree::map::BTreeMap"
+[`Ord`]: https://doc.rust-lang.org/stable/core/cmp/trait.Ord.html "trait core::cmp::Ord"
 [`slice::binary_search_by`]: https://doc.rust-lang.org/stable/core/primitive.slice.html#method.binary_search_by "method core::slice::binary_search_by"
 [`HashTable`]: https://docs.rs/hashbrown/latest/hashbrown/struct.HashTable.html
 [`BTreeSet`]: https://doc.rust-lang.org/stable/alloc/collections/btree/set/struct.BTreeSet.html "struct alloc::collections::btree::set::BTreeSet"
-[`Ord`]: https://doc.rust-lang.org/stable/core/cmp/trait.Ord.html "trait core::cmp::Ord"
 [`iddqd`]: https://docs.rs/iddqd
 [`BTree`]: https://docs.rs/iddqd-btree/0.1.0/iddqd_btree/btree/map/tree/struct.BTree.html "struct iddqd_btree::btree::map::tree::BTree"
 [rust-lang/rust#167157]: https://github.com/rust-lang/rust/issues/167157
