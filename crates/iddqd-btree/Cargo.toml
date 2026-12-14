@@ -1,6 +1,6 @@
 [package]
 name = "iddqd-btree"
-version = "0.1.0"
+version = "0.1.1"
 description = "A fork of the standard library's BTreeMap with external comparators, used by iddqd."
 readme = "README.md"
 documentation = "https://docs.rs/iddqd-btree"

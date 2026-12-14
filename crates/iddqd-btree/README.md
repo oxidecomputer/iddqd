@@ -127,7 +127,7 @@ For more information on our validation philosophy, see [this Oxide blog entry].
 [`HashTable`]: https://docs.rs/hashbrown/latest/hashbrown/struct.HashTable.html
 [`BTreeSet`]: https://doc.rust-lang.org/stable/alloc/collections/btree/set/struct.BTreeSet.html "struct alloc::collections::btree::set::BTreeSet"
 [`iddqd`]: https://docs.rs/iddqd
-[`BTree`]: https://docs.rs/iddqd-btree/0.1.0/iddqd_btree/btree/map/tree/struct.BTree.html "struct iddqd_btree::btree::map::tree::BTree"
+[`BTree`]: https://docs.rs/iddqd-btree/0.1.1/iddqd_btree/btree/map/tree/struct.BTree.html "struct iddqd_btree::btree::map::tree::BTree"
 [rust-lang/rust#167157]: https://github.com/rust-lang/rust/issues/167157
 [the same means]: https://docs.rs/iddqd/latest/iddqd/#testing-and-verification
 [Soteria]: https://github.com/giltho/soteria
