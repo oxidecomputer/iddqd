@@ -160,3 +160,50 @@ pub(crate) const MAX_PANIC_KEY: u32 = 63;
 /// The longest observed per-op user-call count is just over 500 (bulk ops like
 /// `retain`/`extend` on a filled map), so this leaves some headroom above that.
 pub(crate) const MAX_ARMED: u32 = 639;
+
+/// Which end of a double-ended iterator to take the next item from.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Direction {
+    Front,
+    Back,
+}
+
+impl Direction {
+    pub(crate) const ALL: [Self; 2] = [Self::Front, Self::Back];
+}
+
+/// Draws a non-empty pattern of directions for [`drain_in_directions`].
+pub(crate) fn draw_directions(tc: &TestCase) -> Vec<Direction> {
+    tc.draw(gs::vecs(gs::sampled_from(&Direction::ALL)).min_size(1).max_size(8))
+}
+
+/// Drains `iter`, taking items from the ends that `directions` gives, and
+/// returns each item along with the end it came from.
+///
+/// `directions` is repeated until `iter` is exhausted, so a short pattern mixes
+/// forward, backward and interleaved walks. Once `iter` is exhausted, this
+/// checks that it stays exhausted from both ends.
+///
+/// # Panics
+///
+/// Panics if `directions` is empty.
+pub(crate) fn drain_in_directions<I: DoubleEndedIterator>(
+    mut iter: I,
+    directions: &[Direction],
+) -> Vec<(Direction, I::Item)> {
+    assert!(!directions.is_empty(), "directions should be non-empty");
+    let mut yielded = Vec::new();
+    for &direction in directions.iter().cycle() {
+        let next = match direction {
+            Direction::Front => iter.next(),
+            Direction::Back => iter.next_back(),
+        };
+        match next {
+            Some(item) => yielded.push((direction, item)),
+            None => break,
+        }
+    }
+    assert!(iter.next().is_none(), "iterator is fused (next)");
+    assert!(iter.next_back().is_none(), "iterator is fused (next_back)");
+    yielded
+}

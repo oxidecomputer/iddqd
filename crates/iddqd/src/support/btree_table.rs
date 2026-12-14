@@ -9,11 +9,17 @@
 //! No two entries in a [`MapBTreeTable`] hold the same [`ItemIndex`].
 //!
 //! Unsafe code relies on this invariant without checking it at the point of
-//! use. `IdOrdMap`'s `IterMut` walks the tree and calls `ItemSlotsPtr::get_mut`
-//! once per entry. That call checks that the slot is in bounds and occupied,
-//! but it does not check that it has not seen the same index before. If the
-//! tree held an index twice, `IterMut` would hand out two `&mut T` to the same
-//! slot.
+//! use.
+//!
+//! * `IdOrdMap`'s `IterMut` walks the tree and calls `ItemSlotsPtr::get_mut`
+//!   once per entry. That call checks that the slot is in bounds and occupied,
+//!   but it does not check that it has not seen the same index before. If the
+//!   tree held an index twice, `IterMut` would hand out two `&mut T` to the
+//!   same slot.
+//!
+//! * `IdOrdMap`'s `RangeMut` relies on the invariant in the same way. It walks
+//!   the entries that `BTree::range` returns, and calls `ItemSlotsPtr::get_mut`
+//!   once per entry.
 //!
 //! Only two operations can add or change an index in the tree, and each one
 //! maintains the invariant:
@@ -40,7 +46,7 @@ use crate::internal::{
     TableValidationError, ValidateCompact, table_validation_fail,
 };
 use alloc::vec::Vec;
-use core::{cmp::Ordering, hash::Hash, iter::Copied};
+use core::{cmp::Ordering, hash::Hash, iter::Copied, ops::Bound};
 use equivalent::Comparable;
 use iddqd_btree::{BTree, Entry, OccupiedEntry, VacantEntry};
 
@@ -147,6 +153,68 @@ impl MapBTreeTable {
         // so reverse the result.
         self.items
             .find(|&stored| key.compare(&lookup(stored)).reverse())
+            .copied()
+    }
+
+    /// Returns the indexes whose keys are between `start` and `end`, in key
+    /// order.
+    ///
+    /// `start` and `end` have the same meaning as in [`RangeBounds`]. For
+    /// example, `(Included(a), Excluded(b))` selects the keys `k` with
+    /// `a <= k` and `k < b`.
+    ///
+    /// `lookup` and the user's `Ord` (through `Comparable`) are only called
+    /// during this call. The returned iterator walks the tree without calling
+    /// either of them.
+    ///
+    /// [`RangeBounds`]: core::ops::RangeBounds
+    pub(crate) fn range<K, Q, F>(
+        &self,
+        start: Bound<&Q>,
+        end: Bound<&Q>,
+        lookup: F,
+    ) -> Range<'_>
+    where
+        K: Ord,
+        Q: ?Sized + Comparable<K>,
+        F: Fn(ItemIndex) -> K,
+    {
+        // `BTree::range` expects the comparator to return `Less` for stored
+        // elements below the range, `Greater` for those above it, and `Equal`
+        // for those in it. Each comparison below is `q.compare(&key)`, which
+        // compares the bound to the key. That's the reverse of what
+        // `BTree::range` wants, so flip the direction. For example, a key is
+        // below `Included(q)` when `q.compare(&key)` returns `Greater`.
+        self.items
+            .range(|&stored| {
+                let key = lookup(stored);
+                let before_start = match start {
+                    Bound::Included(q) => match q.compare(&key) {
+                        Ordering::Less | Ordering::Equal => false,
+                        Ordering::Greater => true,
+                    },
+                    Bound::Excluded(q) => match q.compare(&key) {
+                        Ordering::Less => false,
+                        Ordering::Equal | Ordering::Greater => true,
+                    },
+                    Bound::Unbounded => false,
+                };
+                if before_start {
+                    return Ordering::Less;
+                }
+                let after_end = match end {
+                    Bound::Included(q) => match q.compare(&key) {
+                        Ordering::Less => true,
+                        Ordering::Equal | Ordering::Greater => false,
+                    },
+                    Bound::Excluded(q) => match q.compare(&key) {
+                        Ordering::Less | Ordering::Equal => true,
+                        Ordering::Greater => false,
+                    },
+                    Bound::Unbounded => false,
+                };
+                if after_end { Ordering::Greater } else { Ordering::Equal }
+            })
             .copied()
     }
 
@@ -281,6 +349,8 @@ impl MapBTreeTable {
 }
 
 pub(crate) type Iter<'a> = Copied<iddqd_btree::Iter<'a, ItemIndex>>;
+
+pub(crate) type Range<'a> = Copied<iddqd_btree::Range<'a, ItemIndex>>;
 
 pub(crate) type IntoIter = iddqd_btree::IntoIter<ItemIndex>;
 

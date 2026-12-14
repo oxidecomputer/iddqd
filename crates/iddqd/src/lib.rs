@@ -462,5 +462,7 @@ pub use id_hash_map::{imp::IdHashMap, trait_defs::IdHashItem};
 pub use id_ord_map::{imp::IdOrdMap, trait_defs::IdOrdItem};
 #[cfg(feature = "daft")]
 pub use support::daft_utils::IdLeaf;
-pub use support::hash_builder::DefaultHashBuilder;
+pub use support::{
+    hash_builder::DefaultHashBuilder, key_bounds::IntoKeyBounds,
+};
 pub use tri_hash_map::{imp::TriHashMap, trait_defs::TriHashItem};

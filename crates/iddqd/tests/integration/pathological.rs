@@ -5,6 +5,7 @@
 //! The tests in this file might leave maps in an inconsistent state, but not in
 //! a way that should cause UB.
 
+use crate::hegel_support::{Direction, drain_in_directions};
 use core::cell::Cell;
 use iddqd::{
     BiHashItem, BiHashMap, IdHashItem, IdHashMap, IdOrdItem, IdOrdMap,
@@ -14,12 +15,14 @@ use iddqd::{
     tri_upcast,
 };
 use iddqd_test_base::{
-    panic_safety::{PanickyKey, arm_panic_after, disarm_panic},
+    panic_safety::{PanickyKey, arm_panic_after, disarm_panic, sorted_keys},
     unwind::catch_panic,
 };
 use std::{
     cmp::Ordering,
     hash::{Hash, Hasher},
+    num::NonZeroU32,
+    ops::Bound,
 };
 
 #[derive(Clone, Debug)]
@@ -579,6 +582,11 @@ enum LyingOrdMode {
     Honest,
     /// Return the provided ordering for every comparison.
     Constant(Ordering),
+    /// Ignore the ids and return a pseudo-random ordering.
+    ///
+    /// `state` is a xorshift state, and each comparison advances it. It's
+    /// nonzero because xorshift maps zero to zero.
+    Lawless { state: NonZeroU32 },
 }
 
 impl LyingOrdMode {
@@ -592,13 +600,21 @@ thread_local! {
         const { Cell::new(LyingOrdMode::Honest) };
 }
 
+fn xorshift(state: NonZeroU32) -> NonZeroU32 {
+    let mut next = state.get();
+    next ^= next << 13;
+    next ^= next >> 17;
+    next ^= next << 5;
+    NonZeroU32::new(next).expect("xorshift maps a nonzero state to nonzero")
+}
+
 #[derive(Debug)]
 struct LyingOrdItem {
     id: u32,
     value: u32,
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct LyingOrdKey {
     id: u32,
 }
@@ -620,6 +636,15 @@ impl Ord for LyingOrdKey {
         LYING_ORD_MODE.with(|cell| match cell.get() {
             LyingOrdMode::Honest => self.id.cmp(&other.id),
             LyingOrdMode::Constant(ordering) => ordering,
+            LyingOrdMode::Lawless { state } => {
+                let state = xorshift(state);
+                cell.set(LyingOrdMode::Lawless { state });
+                match state.get() % 3 {
+                    0 => Ordering::Less,
+                    1 => Ordering::Equal,
+                    _ => Ordering::Greater,
+                }
+            }
         })
     }
 }
@@ -1267,6 +1292,221 @@ fn lying_ord_remove_reinsert_iter_mut_no_aliasing() {
     for item in &mut items {
         item.value += 1;
     }
+}
+
+const LAWLESS_SEEDS: [NonZeroU32; 3] = [
+    NonZeroU32::new(1).unwrap(),
+    NonZeroU32::new(0x9e37_79b9).unwrap(),
+    NonZeroU32::new(0xdead_beef).unwrap(),
+];
+
+type LyingOrdBounds = (Bound<LyingOrdKey>, Bound<LyingOrdKey>);
+
+fn lying_ord_range_cases() -> Vec<(LyingOrdMode, LyingOrdBounds)> {
+    let bounded = [
+        (
+            Bound::Included(LyingOrdKey { id: 4 }),
+            Bound::Excluded(LyingOrdKey { id: 20 }),
+        ),
+        (
+            Bound::Excluded(LyingOrdKey { id: 8 }),
+            Bound::Included(LyingOrdKey { id: 8 }),
+        ),
+    ];
+    // `(Unbounded, Unbounded)` never compares keys, so a lying `Ord` can't
+    // change its result. Running it with every mode would repeat the same test,
+    // so it only runs with `Honest`.
+    let mut cases =
+        vec![(LyingOrdMode::Honest, (Bound::Unbounded, Bound::Unbounded))];
+    for bounds in &bounded {
+        cases.push((LyingOrdMode::Honest, bounds.clone()));
+        for state in LAWLESS_SEEDS {
+            cases.push((LyingOrdMode::Lawless { state }, bounds.clone()));
+        }
+    }
+    cases
+}
+
+const DIRECTION_PATTERNS: [&[Direction]; 3] = [
+    &[Direction::Front],
+    &[Direction::Back],
+    &[Direction::Front, Direction::Back, Direction::Back],
+];
+
+/// Tracks the most items any lawless case yielded, so the range tests can check
+/// that some lawless range had at least two items. With fewer than two, there
+/// would be nothing to duplicate or alias.
+fn track_lawless_len(max_len: &mut usize, mode: LyingOrdMode, len: usize) {
+    match mode {
+        LyingOrdMode::Honest | LyingOrdMode::Constant(_) => {}
+        LyingOrdMode::Lawless { .. } => *max_len = (*max_len).max(len),
+    }
+}
+
+#[test]
+fn lying_ord_range_mut_no_aliasing() {
+    let mut map = IdOrdMap::<LyingOrdItem>::new();
+    // 24 items is more than one B-tree node holds, so `BTree::range` is
+    // guaranteed to traverse through an internal node.
+    for i in 0..24 {
+        map.insert_unique(LyingOrdItem { id: i, value: 0 }).unwrap();
+    }
+
+    let mut max_lawless_len = 0;
+    for (mode, bounds) in lying_ord_range_cases() {
+        for directions in DIRECTION_PATTERNS {
+            mode.set();
+            let iter = map.range_mut(bounds.clone());
+            LyingOrdMode::Honest.set();
+
+            // Every `RefMut` stays alive until the end of this block, so Miri
+            // can detect aliasing violations when we write through them.
+            let mut items: Vec<_> = drain_in_directions(iter, directions)
+                .into_iter()
+                .map(|(_, item)| item)
+                .collect();
+            track_lawless_len(&mut max_lawless_len, mode, items.len());
+            for item in &mut items {
+                item.value += 1;
+            }
+            let mut addresses: Vec<*const LyingOrdItem> =
+                items.iter().map(|item| &**item as *const _).collect();
+            addresses.sort_unstable();
+            addresses.dedup();
+            assert_eq!(
+                addresses.len(),
+                items.len(),
+                "range_mut yielded the same item twice (mode: {mode:?})",
+            );
+        }
+    }
+
+    assert!(
+        max_lawless_len >= 2,
+        "a lawless Ord should produce a range with at least 2 items",
+    );
+
+    map.validate(ValidateCompact::Compact, ValidateChaos::No)
+        .expect("map is valid after range_mut with a lying Ord");
+}
+
+#[test]
+fn lying_ord_range_no_duplicate_yield() {
+    let mut map = IdOrdMap::<LyingOrdItem>::new();
+    for i in 0..24 {
+        map.insert_unique(LyingOrdItem { id: i, value: 0 }).unwrap();
+    }
+
+    let mut max_lawless_len = 0;
+    for (mode, bounds) in lying_ord_range_cases() {
+        for directions in DIRECTION_PATTERNS {
+            mode.set();
+            let iter = map.range(bounds.clone());
+            LyingOrdMode::Honest.set();
+
+            let items = drain_in_directions(iter, directions);
+            track_lawless_len(&mut max_lawless_len, mode, items.len());
+            let mut ids: Vec<u32> =
+                items.iter().map(|(_, item)| item.id).collect();
+            ids.sort_unstable();
+            ids.dedup();
+            assert_eq!(
+                ids.len(),
+                items.len(),
+                "range yielded the same item twice (mode: {mode:?})",
+            );
+        }
+    }
+
+    assert!(
+        max_lawless_len >= 2,
+        "a lawless Ord should produce a range with at least 2 items",
+    );
+}
+
+fn panicky_range_map() -> IdOrdMap<PanickyItem> {
+    let mut map = IdOrdMap::<PanickyItem>::new();
+    for i in 0..24 {
+        map.insert_unique(PanickyItem { id: i }).unwrap();
+    }
+    map
+}
+
+/// Runs `call` with the panic countdown set to 0, then 1, and so on. The loop
+/// ends once `call` returns normally.
+///
+/// `check_after` runs after every attempt.
+///
+/// Returns what the last call returned, and how many calls panicked.
+///
+/// `call` must disarm the countdown once the range is built, so that only
+/// `range` or `range_mut` can panic, and not the iteration after.
+fn sweep_range_panics<F, C>(
+    map: &mut IdOrdMap<PanickyItem>,
+    mut call: F,
+    mut check_after: C,
+) -> (usize, usize)
+where
+    F: FnMut(&mut IdOrdMap<PanickyItem>) -> usize,
+    C: FnMut(&IdOrdMap<PanickyItem>),
+{
+    let mut panics = 0;
+    for countdown in 0.. {
+        arm_panic_after(countdown);
+        let result = catch_panic(|| call(map));
+        disarm_panic();
+        check_after(map);
+        match result {
+            Some(count) => return (count, panics),
+            None => panics += 1,
+        }
+    }
+    unreachable!("the countdown eventually outlasts the call")
+}
+
+#[test]
+fn panicky_ord_range_mut_leaves_map_unchanged() {
+    let mut map = panicky_range_map();
+    let ids_before = sorted_keys(&map, |item| item.id);
+
+    let (count, panics) = sweep_range_panics(
+        &mut map,
+        |map| {
+            let iter = map.range_mut(PanickyKey(4)..=PanickyKey(12));
+            disarm_panic();
+            iter.count()
+        },
+        |map| {
+            map.validate(ValidateCompact::Compact, ValidateChaos::No)
+                .expect("map is valid after range_mut");
+            assert_eq!(
+                sorted_keys(map, |item| item.id),
+                ids_before,
+                "map is unchanged",
+            );
+        },
+    );
+    assert_eq!(count, 9, "range_mut yields keys 4 through 12");
+    assert!(panics > 0, "range_mut should have panicked at least once");
+}
+
+// `range` takes `&self`, so it can't change the map. This test is here so Miri
+// checks that unwinding out of `range` is sound.
+#[test]
+fn panicky_ord_range_unwinds() {
+    let mut map = panicky_range_map();
+
+    let (count, panics) = sweep_range_panics(
+        &mut map,
+        |map| {
+            let iter = map.range(PanickyKey(4)..=PanickyKey(12));
+            disarm_panic();
+            iter.count()
+        },
+        |_| {},
+    );
+    assert_eq!(count, 9, "range yields keys 4 through 12");
+    assert!(panics > 0, "range should have panicked at least once");
 }
 
 // Test: Drop panic during remove.
