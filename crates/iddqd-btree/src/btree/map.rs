@@ -13,7 +13,7 @@
 
 use super::{
     borrow::DormantMutRef,
-    navigate::LazyLeafRange,
+    navigate::{LazyLeafRange, LeafRange},
     node::{self, ForceResult::*, Handle, NodeRef, Root, marker},
     search::SearchResult::*,
 };
@@ -332,6 +332,23 @@ pub(crate) struct IntoValues<K, V, A: AllocatorClone = Global> {
     inner: IntoIter<K, V, A>,
 }
 
+/// An iterator over a sub-range of entries in a `BTreeMap`.
+///
+/// Created by the [`range_by`] method on [`BTreeMap`]. See its documentation
+/// for more.
+///
+/// [`range_by`]: BTreeMap::range_by
+#[must_use = "iterators are lazy and do nothing unless consumed"]
+pub(crate) struct Range<'a, K: 'a, V: 'a> {
+    inner: LeafRange<marker::Immut<'a>, K, V>,
+}
+
+impl<K: fmt::Debug, V: fmt::Debug> fmt::Debug for Range<'_, K, V> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(self.clone()).finish()
+    }
+}
+
 impl<K, V> BTreeMap<K, V> {
     /// Makes a new, empty `BTreeMap`.
     ///
@@ -431,6 +448,21 @@ impl<K, V, A: AllocatorClone> BTreeMap<K, V, A> {
                     _marker: PhantomData,
                 }),
             },
+        }
+    }
+
+    /// Constructs a double-ended iterator over a sub-range of elements in the
+    /// map.
+    ///
+    /// See `BTree::range` for the semantics of `cmp`.
+    pub(super) fn range_by<'a, F>(&'a self, cmp: F) -> Range<'a, K, V>
+    where
+        F: FnMut(&'a V) -> Ordering,
+    {
+        if let Some(root) = &self.root {
+            Range { inner: root.reborrow().range_search(cmp) }
+        } else {
+            Range { inner: LeafRange::none() }
         }
     }
 
@@ -834,6 +866,41 @@ impl<'a, K, V> ExtractIfInner<'a, K, V> {
             self.cur_leaf_edge = Some(kv.next_leaf_edge());
         }
         None
+    }
+}
+
+impl<'a, K, V> Iterator for Range<'a, K, V> {
+    type Item = (&'a K, &'a V);
+
+    #[inline]
+    fn next(&mut self) -> Option<(&'a K, &'a V)> {
+        self.inner.next_checked()
+    }
+
+    fn last(mut self) -> Option<(&'a K, &'a V)> {
+        self.next_back()
+    }
+}
+
+impl<K, V> Default for Range<'_, K, V> {
+    /// Creates an empty `btree_map::Range`.
+    fn default() -> Self {
+        Range { inner: Default::default() }
+    }
+}
+
+impl<'a, K, V> DoubleEndedIterator for Range<'a, K, V> {
+    #[inline]
+    fn next_back(&mut self) -> Option<(&'a K, &'a V)> {
+        self.inner.next_back_checked()
+    }
+}
+
+impl<K, V> FusedIterator for Range<'_, K, V> {}
+
+impl<K, V> Clone for Range<'_, K, V> {
+    fn clone(&self) -> Self {
+        Range { inner: self.inner.clone() }
     }
 }
 

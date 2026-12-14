@@ -1,6 +1,6 @@
 use super::{
-    super::search::SearchResult::*, BTreeMap, IntoValues, Values, ValuesMut,
-    entry as map_entry,
+    super::search::SearchResult::*, BTreeMap, IntoValues, Range as MapRange,
+    Values, ValuesMut, entry as map_entry,
 };
 use core::{cmp::Ordering, fmt, iter::FusedIterator};
 
@@ -194,6 +194,100 @@ impl<T> BTree<T> {
             Found(handle) => Some(handle.into_kv().1),
             GoDown(_) => None,
         }
+    }
+
+    /// Constructs a double-ended iterator over a sub-range of elements in the
+    /// set, as determined by the comparator function.
+    ///
+    /// The comparator function is expected to return:
+    ///
+    /// * `Less` for elements below the range.
+    /// * `Equal` for elements in the range.
+    /// * `Greater` for elements above the range.
+    ///
+    /// (This is the same convention as [`find`](Self::find), though that is
+    /// typically intended for single elements while this is intended for an
+    /// entire range.)
+    ///
+    /// The comparator function must be consistent with the order of the set.
+    /// Going through the set in order, it must return zero or more `Less`s,
+    /// then zero or more `Equal`s, then zero or more `Greater`s. If it doesn't,
+    /// the elements that the iterator returns are unspecified and meaningless.
+    /// As with the other logic errors described on [`BTree`], this never
+    /// results in undefined behavior.
+    ///
+    /// Regardless of whether the comparator function is buggy, the iterator
+    /// returns each element at most once.
+    ///
+    /// The comparator function is called as much as necessary before this
+    /// function returns. (In other words, the returned [`Range`] does not hold
+    /// on to the comparator.)
+    ///
+    /// # Examples
+    ///
+    /// A simple example:
+    ///
+    /// ```
+    /// use iddqd_btree::{BTree, Entry};
+    /// use std::cmp::Ordering;
+    ///
+    /// let mut tree: BTree<u32> = BTree::new();
+    /// for value in 0..10 {
+    ///     if let Entry::Vacant(entry) = tree.entry(|stored| stored.cmp(&value)) {
+    ///         entry.insert(value);
+    ///     }
+    /// }
+    ///
+    /// // The elements from 3 (inclusive) to 8 (exclusive). For constant bounds,
+    /// // you can use this style.
+    /// let range = tree.range(|value| match *value {
+    ///     ..3 => Ordering::Less,
+    ///     3..8 => Ordering::Equal,
+    ///     8.. => Ordering::Greater,
+    /// });
+    /// assert_eq!(range.collect::<Vec<_>>(), [&3, &4, &5, &6, &7]);
+    ///
+    /// // For non-constant bounds, use an `if`/`else` chain. This range is
+    /// // from `start` (exclusive) to `end` (inclusive).
+    /// let start = 3;
+    /// let end = 8;
+    /// let range = tree.range(|value| {
+    ///     if *value <= start {
+    ///         Ordering::Less
+    ///     } else if *value > end {
+    ///         Ordering::Greater
+    ///     } else {
+    ///         Ordering::Equal
+    ///     }
+    /// });
+    /// // The iterator is double-ended so reversing it works.
+    /// assert_eq!(range.rev().collect::<Vec<_>>(), [&8, &7, &6, &5, &4]);
+    /// ```
+    ///
+    /// A comparator function can also select every element that matches a
+    /// prefix of the order. Here, the set is ordered by both fields of each
+    /// pair, and the range selects the pairs whose first field is 3. This is a
+    /// well-defined comparator and will not cause the B-tree to malfunction.
+    ///
+    /// ```
+    /// use iddqd_btree::{BTree, Entry};
+    ///
+    /// let mut tree: BTree<(u32, &str)> = BTree::new();
+    /// for pair in [(3, "c"), (2, "a"), (3, "a"), (4, "a"), (3, "b")] {
+    ///     if let Entry::Vacant(entry) = tree.entry(|stored| stored.cmp(&pair)) {
+    ///         entry.insert(pair);
+    ///     }
+    /// }
+    ///
+    /// let range = tree.range(|stored| stored.0.cmp(&3));
+    /// let expected = [&(3, "a"), &(3, "b"), &(3, "c")];
+    /// assert_eq!(range.collect::<Vec<_>>(), expected);
+    /// ```
+    pub fn range<'a, F>(&'a self, cmp: F) -> Range<'a, T>
+    where
+        F: FnMut(&'a T) -> Ordering,
+    {
+        Range { inner: self.map.range_by(cmp) }
     }
 
     /// Gets the entry that a comparator function finds in the set, for in-place
@@ -573,6 +667,57 @@ impl<T> ExactSizeIterator for Iter<'_, T> {
 }
 
 impl<T> FusedIterator for Iter<'_, T> {}
+
+/// An iterator over a sub-range of the items of a `BTree`, in ascending order.
+///
+/// Created by the [`range`] method on [`BTree`]. See its documentation for
+/// more.
+///
+/// [`range`]: BTree::range
+#[must_use = "iterators are lazy and do nothing unless consumed"]
+pub struct Range<'a, T> {
+    inner: MapRange<'a, (), T>,
+}
+
+impl<T> Clone for Range<'_, T> {
+    fn clone(&self) -> Self {
+        Self { inner: self.inner.clone() }
+    }
+}
+
+impl<T> Default for Range<'_, T> {
+    fn default() -> Self {
+        Self { inner: MapRange::default() }
+    }
+}
+
+impl<T: fmt::Debug> fmt::Debug for Range<'_, T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(self.clone()).finish()
+    }
+}
+
+impl<'a, T> Iterator for Range<'a, T> {
+    type Item = &'a T;
+
+    #[inline]
+    fn next(&mut self) -> Option<&'a T> {
+        self.inner.next().map(|((), value)| value)
+    }
+
+    fn last(self) -> Option<&'a T> {
+        self.inner.last().map(|((), value)| value)
+    }
+}
+
+impl<T> DoubleEndedIterator for Range<'_, T> {
+    #[inline]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.inner.next_back().map(|((), value)| value)
+    }
+}
+
+impl<T> FusedIterator for Range<'_, T> {}
 
 /// A mutable iterator over the items of a `BTree`.
 ///
