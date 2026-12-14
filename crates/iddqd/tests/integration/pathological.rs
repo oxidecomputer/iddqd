@@ -570,8 +570,26 @@ fn always_eq_no_ub() {
 // A user `Ord` that returns a constant ordering corrupts the BTree's sort
 // invariant. iter_mut must still never yield the same index twice.
 
+/// The way in which `LyingOrdKey::cmp` behaves.
+///
+/// Set it with [`LyingOrdMode::set`].
+#[derive(Clone, Copy, Debug)]
+enum LyingOrdMode {
+    /// Compare ids honestly.
+    Honest,
+    /// Return the provided ordering for every comparison.
+    Constant(Ordering),
+}
+
+impl LyingOrdMode {
+    fn set(self) {
+        LYING_ORD_MODE.with(|c| c.set(self));
+    }
+}
+
 thread_local! {
-    static LIE_ORD: Cell<Option<Ordering>> = const { Cell::new(None) };
+    static LYING_ORD_MODE: Cell<LyingOrdMode> =
+        const { Cell::new(LyingOrdMode::Honest) };
 }
 
 #[derive(Debug)]
@@ -599,7 +617,10 @@ impl PartialOrd for LyingOrdKey {
 
 impl Ord for LyingOrdKey {
     fn cmp(&self, other: &Self) -> Ordering {
-        LIE_ORD.with(Cell::get).unwrap_or_else(|| self.id.cmp(&other.id))
+        LYING_ORD_MODE.with(|cell| match cell.get() {
+            LyingOrdMode::Honest => self.id.cmp(&other.id),
+            LyingOrdMode::Constant(ordering) => ordering,
+        })
     }
 }
 
@@ -1114,7 +1135,7 @@ fn lying_ord_remove_must_not_remove_wrong_btree_entry() {
             //    some stored index, say X. `cmp_with_index` skips the
             //    `stored == index` check and compares `key` with
             //    `lookup(X)`.
-            // 2. LIE_ORD=Equal makes that `Ordering::Equal`.
+            // 2. `Constant(Equal)` makes that `Ordering::Equal`.
             // 3. The B-tree concludes the keys match and reports
             //    `Occupied(index X)` -- some unrelated index near the
             //    root, never 0.
@@ -1130,9 +1151,9 @@ fn lying_ord_remove_must_not_remove_wrong_btree_entry() {
             // `cmp_with_index`, we now say
             // `key.compare(...).reverse().then_with(|| stored.cmp(&index))`.
             //
-            // * Under LIE_ORD=Equal the primary collapses to Equal, but the
-            //   tiebreaker comparator resolves to `stored.cmp(&0)`, which is
-            //   Greater for every stored != 0.
+            // * Under `Constant(Equal)` the primary collapses to Equal, but
+            //   the tiebreaker comparator resolves to `stored.cmp(&0)`, which
+            //   is Greater for every stored != 0.
             // * As a result, the B-tree walks consistently left, reaches
             //   the leaf holding index 0 (where the top-of-comparator
             //   `stored == index` short-circuit fires), and reports
@@ -1143,7 +1164,7 @@ fn lying_ord_remove_must_not_remove_wrong_btree_entry() {
             //   and `remove_by_index` would fall back to the linear `remove_exact`.
             //
             // Either path removes the entry for index 0, and only that one.
-            LIE_ORD.with(|c| c.set(Some(Ordering::Equal)));
+            LyingOrdMode::Constant(Ordering::Equal).set();
             entry.remove()
         }
         id_ord_map::Entry::Vacant(_) => panic!("id 0 should be present"),
@@ -1161,7 +1182,7 @@ fn lying_ord_remove_must_not_remove_wrong_btree_entry() {
     // Under the un-tiebroken (old) comparator, this is what triggers the UB:
     //
     // 1. The orphan tree entry for index 0 is still leftmost in the tree.
-    // 2. `prepare_insert(0, ...)` walks under LIE_ORD=Greater. Every
+    // 2. `prepare_insert(0, ...)` walks under `Constant(Greater)`. Every
     //    comparison in `cmp_with_index` compares `key` with a stored item's
     //    key and gets `Greater`, so the walk heads right.
     // 3. The walk never visits the leftmost orphan, never sees Equal, and
@@ -1177,9 +1198,9 @@ fn lying_ord_remove_must_not_remove_wrong_btree_entry() {
     // Under the tiebreaker comparator, there is no orphaned index (the remove
     // above hit the right entry), so `prepare_insert` produces exactly one tree
     // node for the reused index, and `iter_mut` yields each item once.
-    LIE_ORD.with(|c| c.set(Some(Ordering::Greater)));
+    LyingOrdMode::Constant(Ordering::Greater).set();
     map.insert_unique(LyingOrdItem { id: 10_000, value: 0 }).unwrap();
-    LIE_ORD.with(|c| c.set(None));
+    LyingOrdMode::Honest.set();
 
     // Walk through all the items via `iter_mut` so any &mut aliasing is
     // detected by Miri.
@@ -1195,7 +1216,7 @@ fn lying_ord_iter_mut_no_duplicate_yield() {
     for i in 0..16 {
         map.insert_unique(LyingOrdItem { id: i, value: 0 }).unwrap();
     }
-    LIE_ORD.with(|c| c.set(Some(Ordering::Less)));
+    LyingOrdMode::Constant(Ordering::Less).set();
     let _ = catch_panic(|| {
         for i in 100..110 {
             let _ = map.insert_unique(LyingOrdItem { id: i, value: 0 });
@@ -1207,7 +1228,7 @@ fn lying_ord_iter_mut_no_duplicate_yield() {
         let _ = item.value;
         assert!(seen.insert(item.id), "iter_mut yielded id={} twice", item.id);
     }
-    LIE_ORD.with(|c| c.set(None));
+    LyingOrdMode::Honest.set();
 }
 
 #[test]
@@ -1224,7 +1245,7 @@ fn lying_ord_remove_reinsert_iter_mut_no_aliasing() {
         id_ord_map::Entry::Occupied(entry) => {
             // Now switch the Ord implementation to always return
             // `Ordering::Less`.
-            LIE_ORD.with(|c| c.set(Some(Ordering::Less)));
+            LyingOrdMode::Constant(Ordering::Less).set();
             // Removal must not be confused by the pathological comparator: it
             // has already selected the exact index being removed.
             entry.remove()
@@ -1238,9 +1259,9 @@ fn lying_ord_remove_reinsert_iter_mut_no_aliasing() {
     // because it uses LRU semantics for the free chain. If the previous index 0
     // was left behind in the B-tree table, iter_mut would hand out two mutable
     // aliases to the item we just inserted at index 0.
-    LIE_ORD.with(|c| c.set(Some(Ordering::Greater)));
+    LyingOrdMode::Constant(Ordering::Greater).set();
     map.insert_unique(LyingOrdItem { id: 10_000, value: 0 }).unwrap();
-    LIE_ORD.with(|c| c.set(None));
+    LyingOrdMode::Honest.set();
 
     let mut items: Vec<_> = map.iter_mut().collect();
     for item in &mut items {
@@ -1364,10 +1385,10 @@ fn pop_after_chaos_no_ub() {
     for i in 0..16 {
         map.insert_unique(LyingOrdItem { id: i, value: 0 }).unwrap();
     }
-    LIE_ORD.with(|c| c.set(Some(Ordering::Greater)));
+    LyingOrdMode::Constant(Ordering::Greater).set();
     while catch_panic(|| map.pop_first()).flatten().is_some() {}
     while catch_panic(|| map.pop_last()).flatten().is_some() {}
-    LIE_ORD.with(|c| c.set(None));
+    LyingOrdMode::Honest.set();
 }
 
 #[cfg(feature = "allocator-api2")]
