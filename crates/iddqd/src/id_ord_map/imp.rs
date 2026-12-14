@@ -1,6 +1,6 @@
 use super::{
-    Entry, IdOrdItem, IntoIter, Iter, IterMut, OccupiedEntry, Range, RangeMut,
-    RefMut, VacantEntry, tables::IdOrdMapTables,
+    CmpKey, Entry, IdOrdItem, IntoIter, Iter, IterMut, OccupiedEntry, Range,
+    RangeMut, RefMut, VacantEntry, tables::IdOrdMapTables,
 };
 use crate::{
     IntoKeyBounds,
@@ -13,7 +13,7 @@ use crate::{
         map_hash::MapHash,
     },
 };
-use core::{fmt, ops::RangeBounds};
+use core::{cmp::Ordering, fmt, ops::RangeBounds};
 use equivalent::{Comparable, Equivalent};
 
 /// An ordered map where the keys are part of the values, based on a B-Tree.
@@ -776,6 +776,208 @@ impl<T: IdOrdItem> IdOrdMap<T> {
                 |index| self.items[index].key(),
             )
         };
+        RangeMut::new(&mut self.items, &self.tables, iter)
+    }
+
+    /// Constructs a double-ended iterator over a sub-range of items in the map,
+    /// where the range is chosen by a comparator closure.
+    ///
+    /// The closure is called with an item's key, wrapped in a [`CmpKey`], and
+    /// is expected to indicate the position of the key relative to the desired
+    /// range. It returns:
+    ///
+    /// * `Less` for keys below the range.
+    /// * `Equal` for keys in the range.
+    /// * `Greater` for keys above the range.
+    ///
+    /// This is useful when a range is easier to describe with a test on the key
+    /// than with a pair of bounds, and is especially valuable for iterating
+    /// over prefixes of a compound key. For example, if the key is a `(rack,
+    /// serial)` pair of strings, then `map.range_by(|key| key.0.cmp("r3"))`
+    /// yields every item in rack `r3`.
+    ///
+    /// [`CmpKey`] dereferences to [`T::Key`], so the key's fields (e.g.,
+    /// `key.0`) and methods (e.g., `key.cmp(..)`) are reachable through it.
+    /// Comparison operators and `match` need explicit dereferencing with
+    /// `*key`. See [`CmpKey`] for examples.
+    ///
+    /// Similar to [`range`](Self::range), the iteration is ordered by
+    /// [`T::Key`].
+    ///
+    /// # Consistency with the key order
+    ///
+    /// The closure must be consistent with the order of [`T::Key`]. Going
+    /// through the keys in order, it must return `Less` for zero or more keys,
+    /// then `Equal` for zero or more keys, then `Greater` for the rest. If it
+    /// doesn't, the items yielded are unspecified. This won't result in
+    /// undefined behavior, and no item is yielded more than once.
+    ///
+    /// As noted above, for compound keys compared in lexicographic order, this
+    /// requirement is satisfied by prefix queries.
+    ///
+    /// This is similar to the rule for a composite index in a database: with an
+    /// index on `(rack, serial)`, one can select by `rack`, or by `rack` and a
+    /// range of `serial`, but not by `serial` alone. For lexicographic keys, a
+    /// closure that compares only `key.1` is not consistent with the key order.
+    ///
+    /// The closure is only called before `range_by` returns. The returned
+    /// iterator doesn't call it.
+    ///
+    /// # Examples
+    ///
+    /// Select the items whose keys start with a prefix:
+    ///
+    /// ```
+    /// use iddqd::{IdOrdItem, IdOrdMap, id_upcast};
+    ///
+    /// #[derive(Debug)]
+    /// struct Sled {
+    ///     rack: String,
+    ///     serial: String,
+    /// }
+    ///
+    /// impl IdOrdItem for Sled {
+    ///     type Key<'a> = (&'a str, &'a str);
+    ///
+    ///     fn key(&self) -> Self::Key<'_> {
+    ///         (&self.rack, &self.serial)
+    ///     }
+    ///
+    ///     id_upcast!();
+    /// }
+    ///
+    /// let mut map = IdOrdMap::new();
+    /// for (rack, serial) in
+    ///     [("r2", "g"), ("r3", "a"), ("r3", "m"), ("r3", "z"), ("r4", "b")]
+    /// {
+    ///     let sled = Sled { rack: rack.to_owned(), serial: serial.to_owned() };
+    ///     map.insert_unique(sled).unwrap();
+    /// }
+    ///
+    /// // Field access works through `CmpKey`, so `key.0` is the rack.
+    /// let rack_3: Vec<_> = map
+    ///     .range_by(|key| key.0.cmp("r3"))
+    ///     .map(|sled| sled.serial.as_str())
+    ///     .collect();
+    /// assert_eq!(rack_3, ["a", "m", "z"]);
+    /// ```
+    ///
+    /// [`T::Key`]: crate::IdOrdItem::Key
+    pub fn range_by<'a, F>(&'a self, mut cmp: F) -> Range<'a, T>
+    where
+        F: FnMut(CmpKey<'a, T>) -> Ordering,
+    {
+        let iter = self
+            .tables
+            .key_to_item
+            .range_by(|index| cmp(CmpKey::new(self.items[index].key())));
+        Range::new(&self.items, iter)
+    }
+
+    /// Constructs a mutable double-ended iterator over a sub-range of items in
+    /// the map, where the range is chosen by a comparator closure.
+    ///
+    /// This is the mutable version of [`range_by`](Self::range_by). The
+    /// closure is called with an item's key, wrapped in a [`CmpKey`], and is
+    /// expected to indicate the position of the key relative to the desired
+    /// range. It returns:
+    ///
+    /// * `Less` for keys below the range.
+    /// * `Equal` for keys in the range.
+    /// * `Greater` for keys above the range.
+    ///
+    /// This is useful when a range is easier to describe with a test on the key
+    /// than with a pair of bounds, and is especially valuable for iterating
+    /// over prefixes of a compound key. For example, if the key is a `(rack,
+    /// serial)` pair of strings, then
+    /// `map.range_by_mut(|key| key.0.cmp("r3"))` yields every item in rack
+    /// `r3`.
+    ///
+    /// [`CmpKey`] dereferences to [`T::Key`], so the key's fields (e.g.,
+    /// `key.0`) and methods (e.g., `key.cmp(..)`) are reachable through it.
+    /// Comparison operators and `match` need explicit dereferencing with
+    /// `*key`. See [`CmpKey`] for examples.
+    ///
+    /// Similar to [`range_mut`](Self::range_mut), the iteration is ordered by
+    /// [`T::Key`].
+    ///
+    /// # Consistency with the key order
+    ///
+    /// The closure must be consistent with the order of [`T::Key`]. Going
+    /// through the keys in order, it must return `Less` for zero or more keys,
+    /// then `Equal` for zero or more keys, then `Greater` for the rest. If it
+    /// doesn't, the items yielded are unspecified. This won't result in
+    /// undefined behavior, and no item is yielded more than once.
+    ///
+    /// As noted above, for compound keys compared in lexicographic order, this
+    /// requirement is satisfied by prefix queries.
+    ///
+    /// This is similar to the rule for a composite index in a database: with an
+    /// index on `(rack, serial)`, one can select by `rack`, or by `rack` and a
+    /// range of `serial`, but not by `serial` alone. For lexicographic keys, a
+    /// closure that compares only `key.1` is not consistent with the key order.
+    ///
+    /// The closure is only called before `range_by_mut` returns. The returned
+    /// iterator doesn't call it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use iddqd::{IdOrdItem, IdOrdMap, id_upcast};
+    ///
+    /// #[derive(Debug)]
+    /// struct Sled {
+    ///     rack: String,
+    ///     serial: String,
+    ///     powered_on: bool,
+    /// }
+    ///
+    /// impl IdOrdItem for Sled {
+    ///     type Key<'a> = (&'a str, &'a str);
+    ///
+    ///     fn key(&self) -> Self::Key<'_> {
+    ///         (&self.rack, &self.serial)
+    ///     }
+    ///
+    ///     id_upcast!();
+    /// }
+    ///
+    /// let mut map = IdOrdMap::new();
+    /// for (rack, serial) in
+    ///     [("r2", "g"), ("r3", "a"), ("r3", "m"), ("r3", "z"), ("r4", "b")]
+    /// {
+    ///     let sled = Sled {
+    ///         rack: rack.to_owned(),
+    ///         serial: serial.to_owned(),
+    ///         powered_on: false,
+    ///     };
+    ///     map.insert_unique(sled).unwrap();
+    /// }
+    ///
+    /// // Power on every sled in rack `r3`.
+    /// for mut sled in map.range_by_mut(|key| key.0.cmp("r3")) {
+    ///     sled.powered_on = true;
+    /// }
+    ///
+    /// let powered_on: Vec<_> = map
+    ///     .iter()
+    ///     .filter(|sled| sled.powered_on)
+    ///     .map(|sled| sled.key())
+    ///     .collect();
+    /// assert_eq!(powered_on, [("r3", "a"), ("r3", "m"), ("r3", "z")]);
+    /// ```
+    ///
+    /// [`T::Key`]: crate::IdOrdItem::Key
+    pub fn range_by_mut<F>(&mut self, mut cmp: F) -> RangeMut<'_, T>
+    where
+        F: for<'k> FnMut(CmpKey<'k, T>) -> Ordering,
+    {
+        // The `for<'k>` bound on `F` stops `cmp` from holding on to a key that
+        // borrows an item, which `RangeMut` later hands out mutably.
+        let iter = self
+            .tables
+            .key_to_item
+            .range_by(|index| cmp(CmpKey::new(self.items[index].key())));
         RangeMut::new(&mut self.items, &self.tables, iter)
     }
 

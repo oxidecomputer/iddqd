@@ -15,11 +15,15 @@ use iddqd::{
     tri_upcast,
 };
 use iddqd_test_base::{
-    panic_safety::{PanickyKey, arm_panic_after, disarm_panic, sorted_keys},
+    panic_safety::{
+        PanickyKey, arm_panic_after, disarm_panic, observe_panicky_call,
+        sorted_keys,
+    },
     unwind::catch_panic,
 };
 use std::{
     cmp::Ordering,
+    fmt,
     hash::{Hash, Hasher},
     num::NonZeroU32,
     ops::Bound,
@@ -608,6 +612,14 @@ fn xorshift(state: NonZeroU32) -> NonZeroU32 {
     NonZeroU32::new(next).expect("xorshift maps a nonzero state to nonzero")
 }
 
+fn lawless_ordering(state: NonZeroU32) -> Ordering {
+    match state.get() % 3 {
+        0 => Ordering::Less,
+        1 => Ordering::Equal,
+        _ => Ordering::Greater,
+    }
+}
+
 #[derive(Debug)]
 struct LyingOrdItem {
     id: u32,
@@ -639,11 +651,7 @@ impl Ord for LyingOrdKey {
             LyingOrdMode::Lawless { state } => {
                 let state = xorshift(state);
                 cell.set(LyingOrdMode::Lawless { state });
-                match state.get() % 3 {
-                    0 => Ordering::Less,
-                    1 => Ordering::Equal,
-                    _ => Ordering::Greater,
-                }
+                lawless_ordering(state)
             }
         })
     }
@@ -1343,6 +1351,28 @@ fn track_lawless_len(max_len: &mut usize, mode: LyingOrdMode, len: usize) {
     }
 }
 
+fn write_through_distinct(
+    iter: id_ord_map::RangeMut<'_, LyingOrdItem>,
+    directions: &[Direction],
+    duplicate_message: fmt::Arguments<'_>,
+) -> usize {
+    // Every `RefMut` stays alive until the end of this block, so Miri
+    // can detect aliasing violations when we write through them.
+    let mut items: Vec<_> = drain_in_directions(iter, directions)
+        .into_iter()
+        .map(|(_, item)| item)
+        .collect();
+    for item in &mut items {
+        item.value += 1;
+    }
+    let mut addresses: Vec<*const LyingOrdItem> =
+        items.iter().map(|item| &**item as *const _).collect();
+    addresses.sort_unstable();
+    addresses.dedup();
+    assert_eq!(addresses.len(), items.len(), "{duplicate_message}");
+    items.len()
+}
+
 #[test]
 fn lying_ord_range_mut_no_aliasing() {
     let mut map = IdOrdMap::<LyingOrdItem>::new();
@@ -1359,25 +1389,14 @@ fn lying_ord_range_mut_no_aliasing() {
             let iter = map.range_mut(bounds.clone());
             LyingOrdMode::Honest.set();
 
-            // Every `RefMut` stays alive until the end of this block, so Miri
-            // can detect aliasing violations when we write through them.
-            let mut items: Vec<_> = drain_in_directions(iter, directions)
-                .into_iter()
-                .map(|(_, item)| item)
-                .collect();
-            track_lawless_len(&mut max_lawless_len, mode, items.len());
-            for item in &mut items {
-                item.value += 1;
-            }
-            let mut addresses: Vec<*const LyingOrdItem> =
-                items.iter().map(|item| &**item as *const _).collect();
-            addresses.sort_unstable();
-            addresses.dedup();
-            assert_eq!(
-                addresses.len(),
-                items.len(),
-                "range_mut yielded the same item twice (mode: {mode:?})",
+            let len = write_through_distinct(
+                iter,
+                directions,
+                format_args!(
+                    "range_mut yielded the same item twice (mode: {mode:?})"
+                ),
             );
+            track_lawless_len(&mut max_lawless_len, mode, len);
         }
     }
 
@@ -1388,6 +1407,44 @@ fn lying_ord_range_mut_no_aliasing() {
 
     map.validate(ValidateCompact::Compact, ValidateChaos::No)
         .expect("map is valid after range_mut with a lying Ord");
+}
+
+#[test]
+fn lawless_range_by_mut_no_aliasing() {
+    let mut map = IdOrdMap::<LyingOrdItem>::new();
+    for i in 0..24 {
+        map.insert_unique(LyingOrdItem { id: i, value: 0 }).unwrap();
+    }
+
+    let mut lens = Vec::new();
+    for seed in LAWLESS_SEEDS {
+        let mut state = seed;
+        for directions in DIRECTION_PATTERNS {
+            let iter = map.range_by_mut(|_key| {
+                state = xorshift(state);
+                lawless_ordering(state)
+            });
+
+            let len = write_through_distinct(
+                iter,
+                directions,
+                format_args!(
+                    "range_by_mut yielded the same item twice (seed: {seed})"
+                ),
+            );
+            lens.push(len);
+        }
+    }
+
+    let runs_with_several = lens.iter().filter(|&&len| len >= 2).count();
+    assert!(
+        runs_with_several >= 2,
+        "a lawless closure should produce a range with at least 2 items in \
+         at least 2 runs (lengths: {lens:?})",
+    );
+
+    map.validate(ValidateCompact::Compact, ValidateChaos::No)
+        .expect("map is valid after range_by_mut with a lawless closure");
 }
 
 #[test]
@@ -1440,7 +1497,7 @@ fn panicky_range_map() -> IdOrdMap<PanickyItem> {
 /// Returns what the last call returned, and how many calls panicked.
 ///
 /// `call` must disarm the countdown once the range is built, so that only
-/// `range` or `range_mut` can panic, and not the iteration after.
+/// `range*` can panic, and not the iteration after.
 fn sweep_range_panics<F, C>(
     map: &mut IdOrdMap<PanickyItem>,
     mut call: F,
@@ -1464,21 +1521,28 @@ where
     unreachable!("the countdown eventually outlasts the call")
 }
 
-#[test]
-fn panicky_ord_range_mut_leaves_map_unchanged() {
+fn check_range_mut_panics_leave_map_unchanged<F>(method: &str, mut call: F)
+where
+    F: for<'a> FnMut(
+        &'a mut IdOrdMap<PanickyItem>,
+    ) -> id_ord_map::RangeMut<'a, PanickyItem>,
+{
     let mut map = panicky_range_map();
     let ids_before = sorted_keys(&map, |item| item.id);
 
     let (count, panics) = sweep_range_panics(
         &mut map,
         |map| {
-            let iter = map.range_mut(PanickyKey(4)..=PanickyKey(12));
+            let iter = call(map);
             disarm_panic();
             iter.count()
         },
         |map| {
-            map.validate(ValidateCompact::Compact, ValidateChaos::No)
-                .expect("map is valid after range_mut");
+            if let Err(error) =
+                map.validate(ValidateCompact::Compact, ValidateChaos::No)
+            {
+                panic!("map should be valid after {method}: {error}");
+            }
             assert_eq!(
                 sorted_keys(map, |item| item.id),
                 ids_before,
@@ -1486,27 +1550,68 @@ fn panicky_ord_range_mut_leaves_map_unchanged() {
             );
         },
     );
-    assert_eq!(count, 9, "range_mut yields keys 4 through 12");
-    assert!(panics > 0, "range_mut should have panicked at least once");
+    assert_eq!(count, 9, "{method} yields keys 4 through 12");
+    assert!(panics > 0, "{method} should have panicked at least once");
+}
+
+fn check_range_unwinds<F>(method: &str, mut call: F)
+where
+    F: for<'a> FnMut(
+        &'a IdOrdMap<PanickyItem>,
+    ) -> id_ord_map::Range<'a, PanickyItem>,
+{
+    let mut map = panicky_range_map();
+
+    let (count, panics) = sweep_range_panics(
+        &mut map,
+        |map| {
+            let iter = call(map);
+            disarm_panic();
+            iter.count()
+        },
+        |_| {},
+    );
+    assert_eq!(count, 9, "{method} yields keys 4 through 12");
+    assert!(panics > 0, "{method} should have panicked at least once");
+}
+
+fn panicky_range_cmp(key: &PanickyKey) -> Ordering {
+    observe_panicky_call("range_by closure");
+    match key.0 {
+        ..4 => Ordering::Less,
+        4..=12 => Ordering::Equal,
+        13.. => Ordering::Greater,
+    }
+}
+
+#[test]
+fn panicky_ord_range_mut_leaves_map_unchanged() {
+    check_range_mut_panics_leave_map_unchanged("range_mut", |map| {
+        map.range_mut(PanickyKey(4)..=PanickyKey(12))
+    });
+}
+
+#[test]
+fn panicky_closure_range_by_mut_leaves_map_unchanged() {
+    check_range_mut_panics_leave_map_unchanged("range_by_mut", |map| {
+        map.range_by_mut(|key| panicky_range_cmp(&key))
+    });
 }
 
 // `range` takes `&self`, so it can't change the map. This test is here so Miri
 // checks that unwinding out of `range` is sound.
 #[test]
 fn panicky_ord_range_unwinds() {
-    let mut map = panicky_range_map();
+    check_range_unwinds("range", |map| {
+        map.range(PanickyKey(4)..=PanickyKey(12))
+    });
+}
 
-    let (count, panics) = sweep_range_panics(
-        &mut map,
-        |map| {
-            let iter = map.range(PanickyKey(4)..=PanickyKey(12));
-            disarm_panic();
-            iter.count()
-        },
-        |_| {},
-    );
-    assert_eq!(count, 9, "range yields keys 4 through 12");
-    assert!(panics > 0, "range should have panicked at least once");
+#[test]
+fn panicky_closure_range_by_unwinds() {
+    check_range_unwinds("range_by", |map| {
+        map.range_by(|key| panicky_range_cmp(&key))
+    });
 }
 
 // Test: Drop panic during remove.

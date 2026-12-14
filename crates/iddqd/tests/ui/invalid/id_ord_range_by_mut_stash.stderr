@@ -1,0 +1,28 @@
+error[E0521]: borrowed data escapes outside of closure
+  --> tests/ui/invalid/id_ord_range_by_mut_stash.rs:24:9
+   |
+22 |     let mut copied: Vec<&str> = Vec::new();
+   |         ---------- `copied` declared here, outside of the closure body
+23 |     for mut item in map.range_by_mut(|key| {
+   |                                       --- `key` is only valid in the closure body
+24 |         copied.push(*key);
+   |         ^^^^^^^^^^^^^^^^^ `key` escapes the closure body here
+   |
+   = note: requirement occurs because of a mutable reference to `Vec<&str>`
+   = note: mutable references are invariant over their type parameter
+   = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance
+
+error[E0521]: borrowed data escapes outside of closure
+  --> tests/ui/invalid/id_ord_range_by_mut_stash.rs:34:9
+   |
+31 |     let mut unwrapped: Vec<&str> = Vec::new();
+   |         ------------- `unwrapped` declared here, outside of the closure body
+32 |     for mut item in map.range_by_mut(|key| {
+   |                                       --- `key` is only valid in the closure body
+33 |         let key = CmpKey::into_inner(key);
+34 |         unwrapped.push(key);
+   |         ^^^^^^^^^^^^^^^^^^^ `key` escapes the closure body here
+   |
+   = note: requirement occurs because of a mutable reference to `Vec<&str>`
+   = note: mutable references are invariant over their type parameter
+   = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance
