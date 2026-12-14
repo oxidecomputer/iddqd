@@ -1,6 +1,16 @@
 [experimental]
 setup-scripts = true
 
+[test-groups]
+# The trybuild tests in a crate share one project directory, and trybuild only
+# serializes them within a process. Nextest runs each test in its own process,
+# so they must run one at a time.
+trybuild = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = "binary_id(iddqd::ui) | binary_id(iddqd-btree::ui)"
+test-group = "trybuild"
+
 [profile.default-miri]
 # proptests are too slow to be run through miri
 default-filter = "not test(proptest) and not binary_id(iddqd::ui) and not binary_id(iddqd-btree::ui)"
