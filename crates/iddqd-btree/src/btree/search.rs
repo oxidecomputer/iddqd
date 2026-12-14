@@ -25,7 +25,7 @@ pub(super) enum IndexResult {
     Edge(usize),
 }
 
-impl<BorrowType: marker::BorrowType, K, V>
+impl<BorrowType: marker::ImmutReborrow, K, V>
     NodeRef<BorrowType, K, V, marker::LeafOrInternal>
 {
     /// Looks up the element that `cmp` selects in a (sub)tree headed by the
@@ -55,7 +55,9 @@ impl<BorrowType: marker::BorrowType, K, V>
     }
 }
 
-impl<BorrowType, K, V, Type> NodeRef<BorrowType, K, V, Type> {
+impl<BorrowType: marker::ImmutReborrow, K, V, Type>
+    NodeRef<BorrowType, K, V, Type>
+{
     /// Looks up the element that `cmp` selects in the node without recursion.
     ///
     /// Returns a `Found` with the handle of the matching KV, if any. Otherwise,

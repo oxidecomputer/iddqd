@@ -358,7 +358,10 @@ impl<BorrowType, K, V, Type> NodeRef<BorrowType, K, V, Type> {
     }
 
     /// Temporarily takes out another, immutable reference to the same node.
-    pub(super) fn reborrow(&self) -> NodeRef<marker::Immut<'_>, K, V, Type> {
+    pub(super) fn reborrow(&self) -> NodeRef<marker::Immut<'_>, K, V, Type>
+    where
+        BorrowType: marker::ImmutReborrow,
+    {
         NodeRef { height: self.height, node: self.node, _marker: PhantomData }
     }
 
@@ -462,11 +465,18 @@ impl<'a, K: 'a, V: 'a, Type> NodeRef<marker::Immut<'a>, K, V, Type> {
         // * `vals` points to the first `len` values of a properly aligned
         //   node. The tree is borrowed for `'a`, so that node outlives `'a`.
         // * The first `len` values of a node are initialized. (What about
-        //   `Dying`? This is not true in general for `Dying` nodes, but we
-        //   don't call this function for them.)
-        // * No `&mut V` to any of them exists. This crate never reborrows a
-        //   `ValMut` handle as an `Immut` one, and a `Mut` handle can't be
-        //   used while this reborrow of it is alive.
+        //   `Dying`? This is not true in general for `Dying` nodes, but
+        //   `vals` only exists on `Immut` nodes, and `Dying` doesn't implement
+        //   `marker::ImmutReborrow`, so a `Dying` node can't be reborrowed as
+        //   `Immut`.)
+        // * No `&mut V` to any of them exists. `reborrow` is the only safe way
+        //   to turn a node of another borrow type into an `Immut` one, and it
+        //   requires `marker::ImmutReborrow`, which `ValMut` doesn't implement.
+        //   For `Owned` and `Mut`, the node stays borrowed for as long as the
+        //   reborrow lives, and getting a `&mut V` needs a mutable borrow of it
+        //   or consumes it. (This also relies on the callers of the unsafe
+        //   `reborrow_mut`, `awaken` and `DormantMutRef::reborrow` not letting
+        //   their borrows overlap.)
         unsafe { core::slice::from_raw_parts(vals.cast::<V>(), len) }
     }
 }
@@ -968,7 +978,7 @@ impl<BorrowType, K, V, NodeType, HandleType> PartialEq
     }
 }
 
-impl<BorrowType, K, V, NodeType, HandleType>
+impl<BorrowType: marker::ImmutReborrow, K, V, NodeType, HandleType>
     Handle<NodeRef<BorrowType, K, V, NodeType>, HandleType>
 {
     /// Temporarily takes out another immutable handle on the same location.
@@ -2079,6 +2089,36 @@ pub(super) mod marker {
     impl<'a> BorrowType for Mut<'a> {}
     impl<'a> BorrowType for ValMut<'a> {}
     impl BorrowType for DormantMut {}
+
+    /// Types whose nodes may be reborrowed as `Immut`.
+    ///
+    /// This trait is more interesting for which types _don't_ implement it.
+    ///
+    /// * `ValMut` doesn't implement it because an `Immut` view could alias
+    ///   a `&mut V` handed out by a `ValMut` iterator; see
+    ///   rust-lang/rust#167157.
+    /// * `Dying` doesn't implement this because some of its values may
+    ///   already have been moved out.
+    /// * `DormantMut` doesn't implement this because it has to be awakened
+    ///   to `Mut` first.
+    ///
+    /// # Safety
+    ///
+    /// An `Immut` reborrow of a node with this borrow type must not alias any
+    /// `&mut V` into the tree.
+    pub(crate) unsafe trait ImmutReborrow: BorrowType {}
+
+    // SAFETY: The reborrow borrows the owned root for as long as it lives, and
+    // getting a `&mut V` either requires a mutable borrow of the root or
+    // consumes it.
+    unsafe impl ImmutReborrow for Owned {}
+    // SAFETY: An `Immut` node never hands out mutable references, so another
+    // `Immut` view of the same node can't create an alias to a mutable ref.
+    unsafe impl<'a> ImmutReborrow for Immut<'a> {}
+    // SAFETY: The reborrow borrows the `Mut` node for as long as it lives, and
+    // getting a `&mut V` either requires a mutable borrow of the node or
+    // consumes it.
+    unsafe impl<'a> ImmutReborrow for Mut<'a> {}
 
     pub(crate) enum KV {}
     pub(crate) enum Edge {}
