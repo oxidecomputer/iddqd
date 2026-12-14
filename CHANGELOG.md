@@ -3,6 +3,8 @@
 <!-- next-header -->
 ## Unreleased - ReleaseDate
 
+## [0.5.4] - 2026-12-14
+
 ### Added
 
 - `IdOrdMap::range_by` and `IdOrdMap::range_by_mut`, which are range queries where the range is chosen by a closure rather than by a pair of bounds. The closure is given a key and is expected to return `Less`, `Equal` or `Greater` to say whether the key is below, in or above the range.
@@ -422,6 +424,7 @@ Thanks to [aatifsyed](https://github.com/aatifsyed) for your first contribution!
 Initial release.
 
 <!-- next-url -->
+[0.5.4]: https://github.com/oxidecomputer/iddqd/releases/tag/iddqd-0.5.4
 [0.5.3]: https://github.com/oxidecomputer/iddqd/releases/tag/iddqd-0.5.3
 [0.5.2]: https://github.com/oxidecomputer/iddqd/releases/tag/iddqd-0.5.2
 [0.5.1]: https://github.com/oxidecomputer/iddqd/releases/tag/iddqd-0.5.1
