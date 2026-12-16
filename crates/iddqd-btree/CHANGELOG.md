@@ -3,6 +3,10 @@
 <!-- next-header -->
 ## Unreleased - ReleaseDate
 
+### Added
+
+- `BTree::occupied_entries` finds several different elements and returns an `OccupiedEntries` handle to them. `OccupiedEntries::remove` then removes them together without making any more comparisons.
+
 ## [0.1.1] - 2026-12-14
 
 ### Added

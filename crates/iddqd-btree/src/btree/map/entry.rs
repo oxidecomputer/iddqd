@@ -11,13 +11,19 @@ use super::{
     super::{
         borrow::DormantMutRef,
         node::{Handle, NodeRef, marker},
+        remove,
+        search::SearchResult::*,
     },
     BTreeMap,
+    tree::OccupiedEntriesError,
 };
 use crate::alloc::{AllocatorClone, Global};
 use core::{
+    array,
+    cmp::Ordering,
     fmt::{self, Debug},
     marker::PhantomData,
+    mem,
 };
 
 /// A view into a single entry in a map, which may either be vacant or occupied.
@@ -201,5 +207,182 @@ impl<'a, K, V, A: AllocatorClone> OccupiedEntry<'a, K, V, A> {
             root.pop_internal_level(self.alloc);
         }
         old_kv
+    }
+}
+
+/// A view into `N` distinct occupied entries of a map.
+pub(crate) struct OccupiedEntries<
+    'a,
+    K,
+    V,
+    const N: usize,
+    A: AllocatorClone = Global,
+> {
+    // NOTE: This should only be created by `find_by`! The invariants
+    // established by that constructor are relied on by `remove_kvs`:
+    //
+    // * The handles point to `N` different entries of this map's tree.
+    // * The borrow they came from has ended.
+    // * The tree hasn't been modified since `find_by` returned `self`.
+    handles: [Handle<
+        NodeRef<marker::DormantMut, K, V, marker::LeafOrInternal>,
+        marker::KV,
+    >; N],
+    dormant_map: DormantMutRef<'a, BTreeMap<K, V, A>>,
+
+    /// The BTreeMap will outlive this entry, so we can just clone the allocator.
+    alloc: A,
+
+    // Be invariant in `K` and `V`
+    _marker: PhantomData<&'a mut (K, V)>,
+}
+
+impl<'a, K, V, const N: usize, A: AllocatorClone>
+    OccupiedEntries<'a, K, V, N, A>
+{
+    /// Finds `N` entries of map so they can be removed together.
+    ///
+    /// `cmp` is called with the number of the entry being searched for (from 0
+    /// to `N - 1`), and a stored value.
+    ///
+    /// Returns `Ok` if all `N` entries are disjoint, or `Err` if:
+    ///
+    /// * Any of the entries were not found; or,
+    /// * Any of the results were for overlapping entries.
+    ///
+    /// This does not modify the map, and the comparator is not held on to.
+    pub(super) fn find_by<F>(
+        map: &'a mut BTreeMap<K, V, A>,
+        mut cmp: F,
+    ) -> Result<Self, OccupiedEntriesError>
+    where
+        F: FnMut(usize, &V) -> Ordering,
+    {
+        const {
+            assert!(
+                N <= remove::REMOVE_KVS_LIMIT,
+                "too many entries for remove_kvs with this node size"
+            )
+        };
+
+        let alloc = (*map.alloc).clone();
+        let (map, dormant_map) = DormantMutRef::new(map);
+        let mut handles = [const { None }; N];
+        for (i, handle) in handles.iter_mut().enumerate() {
+            // map.root being None means the map is empty, and the result of
+            // search_tree_by being GoDown means that the search failed. In
+            // either case, we can't find the element, so return NotFound.
+            let Some(Found(found)) = map.root.as_mut().map(|root| {
+                root.borrow_mut().search_tree_by(|value| cmp(i, value))
+            }) else {
+                return Err(OccupiedEntriesError::NotFound { search: i });
+            };
+            *handle = Some(found.dormant());
+        }
+        let handles =
+            handles.map(|handle| handle.expect("every search found an entry"));
+        for (second, handle) in handles.iter().enumerate() {
+            // It's simplest to do a linear search for each handle position,
+            // since N is small.
+            if let Some(first) =
+                handles[..second].iter().position(|earlier| earlier == handle)
+            {
+                return Err(OccupiedEntriesError::Overlapping {
+                    first,
+                    second,
+                });
+            }
+        }
+
+        Ok(OccupiedEntries {
+            handles,
+            dormant_map,
+            alloc,
+            _marker: PhantomData,
+        })
+    }
+
+    /// Consumes self, removing the entries from the map and returning them in
+    /// the order they were searched for.
+    ///
+    /// This method operates purely structurally and does not make any
+    /// comparisons.
+    pub(super) fn remove_kvs(self) -> [(K, V); N] {
+        // SAFETY: The only things derived from the map's borrow that are still
+        // around are the handles in `self.handles`. The handles point to nodes,
+        // which are each separate heap allocations from the `BTreeMap` itself.
+        // So it's fine to make a `&mut BTreeMap` reference here.
+        let map = unsafe { self.dormant_map.awaken() };
+        if N == 0 {
+            return array::from_fn(|_| unreachable!("N is zero"));
+        }
+
+        // Handle the case of exactly N, as required by the safety contract for
+        // `remove_kvs`.
+        if N == map.length {
+            return Self::remove_all(&self.handles, map, self.alloc);
+        }
+
+        let root = map.root.as_mut().expect("a map with entries has a root");
+        // SAFETY: Going through the obligations for `remove::remove_kvs`:
+        //
+        // 1. `find_by` obtained each handle from a search of this map's tree,
+        //    and checked that no two of them point to the same element. The
+        //    tree hasn't changed since then, because `self` has held a unique
+        //    borrow to the map for the entire time, and nothing else in
+        //    `self`'s impls changes the tree.
+        // 2. The handles were derived from the borrow of the map that `find_by`
+        //    made with `DormantMutRef::new`, and that borrow ended when
+        //    `find_by` returned. Now we do have `root` here, which is a new
+        //    borrow, but it only covers the map's `root` field. This field
+        //    contains a raw pointer to the heap allocation for the root node.
+        //    (Importantly, this is not a reference or Box! This means that
+        //    even if the handles pointed to entries inside the root node,
+        //    Rust's mutable aliasing rules are not violated.)
+        // 3. The map has more than `N` elements.
+        //    * It cannot have fewer than `N`, because the handles point to
+        //      `N` different elements.
+        //    * It cannot have exactly `N`: that case is handled above. (We
+        //      assume that map.length is correct.)
+        // 4. `root` is this map's root, and the handles point into this map's
+        //    tree.
+        let removed =
+            unsafe { remove::remove_kvs(self.handles, root, self.alloc) };
+        map.length -= N;
+        removed
+    }
+
+    /// Removes all entries from `map`, returning them in order of `handles`.
+    fn remove_all(
+        handles: &[Handle<
+            NodeRef<marker::DormantMut, K, V, marker::LeafOrInternal>,
+            marker::KV,
+        >; N],
+        map: &mut BTreeMap<K, V, A>,
+        alloc: A,
+    ) -> [(K, V); N] {
+        let root = map.root.as_ref().expect("a map with entries has a root");
+        let mut positions = [0; N];
+        let mut edge = root.reborrow().first_leaf_edge();
+        let mut position = 0;
+        while let Ok(kv) = edge.next_kv() {
+            for (handle, handle_position) in handles.iter().zip(&mut positions)
+            {
+                if handle.is_same_kv(&kv) {
+                    *handle_position = position;
+                }
+            }
+            position += 1;
+            edge = kv.next_leaf_edge();
+        }
+
+        let all = mem::replace(map, BTreeMap::new_in(alloc));
+        let mut in_order: [Option<(K, V)>; N] = [const { None }; N];
+        for (slot, kv) in in_order.iter_mut().zip(all) {
+            *slot = Some(kv);
+        }
+        positions.map(|position| {
+            in_order[position].take().expect("the handles are distinct")
+        })
     }
 }
