@@ -10,7 +10,7 @@
 use super::{
     super::{
         borrow::DormantMutRef,
-        node::{Handle, NodeRef, marker},
+        node::{Handle, NodeRef, SplitResult, marker},
     },
     BTreeMap,
 };
@@ -118,20 +118,19 @@ impl<'a, K, V, A: AllocatorClone> VacantEntry<'a, K, V, A> {
                 self.key,
                 value,
                 self.alloc.clone(),
-                |ins| {
-                    // `ins.left` is a handle to the old root, and the lines
-                    // below reach the same node through the map. This `drop`
-                    // moves `ins.left` out so that it can't be used alongside
-                    // that second handle. We retain it for clarity even though
-                    // clippy flags it as a no-op.
-                    #[expect(clippy::drop_non_drop)]
-                    drop(ins.left);
-                    // SAFETY: Pushing a new root node doesn't invalidate
-                    // handles to existing nodes.
-                    let map = unsafe { self.dormant_map.reborrow() };
-                    let root = map.root.as_mut().unwrap(); // same as ins.left
-                    root.push_internal_level(self.alloc.clone())
-                        .push(ins.kv.0, ins.kv.1, ins.right)
+                // SAFETY: Going through the obligations for `push_root_level`:
+                //
+                // 1. The insert is into this map's tree, and `insert_recursing`
+                //    passes `ins` directly to this closure.
+                // 2. The borrow of the map that was used to search for the
+                //    insert position has ended. What's left from it are handles,
+                //    which point to nodes and not to the map itself.
+                |ins| unsafe {
+                    push_root_level(
+                        &mut self.dormant_map,
+                        self.alloc.clone(),
+                        ins,
+                    )
                 },
             ),
         };
@@ -202,4 +201,52 @@ impl<'a, K, V, A: AllocatorClone> OccupiedEntry<'a, K, V, A> {
         }
         old_kv
     }
+}
+
+/// Adds a new root above the old one, after an insert has split the old root in
+/// two.
+///
+/// For example, let's say that nodes hold at most three elements, and that 40
+/// was inserted into a tree with the single node `[10 20 30]`. That node is
+/// full, so the insert splits it. Before this function is called, `ins` is:
+///
+/// ```text
+/// ins.left    ins.kv    ins.right
+/// [10 20]       30        [40]
+/// ```
+///
+/// The map's root is still `ins.left`, so 30 and 40 aren't in the tree yet.
+/// After this function returns, the tree is:
+///
+/// ```text
+///         [30]
+///        /    \
+///   [10 20]  [40]
+/// ```
+///
+/// # Safety
+///
+/// 1. `ins` must be the split that `insert_recursing` passed to `split_root`,
+///    for an insert into the tree of the map behind `dormant_map`. This means
+///    that `ins.left` is the map's root, and `ins.right` belongs directly to
+///    the right of it.
+/// 2. No reference to the map itself that was derived from `dormant_map`'s
+///    original borrow may still be in use. Handles to the map's nodes are okay.
+unsafe fn push_root_level<K, V, A: AllocatorClone>(
+    dormant_map: &mut DormantMutRef<'_, BTreeMap<K, V, A>>,
+    alloc: A,
+    ins: SplitResult<'_, K, V, marker::LeafOrInternal>,
+) {
+    // `ins.left` is a handle to the old root, and the lines below reach the
+    // same node through the map. This `drop` moves `ins.left` out so that it
+    // can't be used alongside that second handle. We retain it for clarity even
+    // though clippy flags it as a no-op.
+    #[expect(clippy::drop_non_drop)]
+    drop(ins.left);
+    // SAFETY: The caller guarantees that no reference to the map itself is
+    // still in use (obligation 2). Pushing a new root node doesn't invalidate
+    // handles to existing nodes.
+    let map = unsafe { dormant_map.reborrow() };
+    let root = map.root.as_mut().unwrap(); // same as ins.left
+    root.push_internal_level(alloc).push(ins.kv.0, ins.kv.1, ins.right)
 }
