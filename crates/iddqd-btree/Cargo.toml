@@ -11,6 +11,11 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[package.metadata.docs.rs]
+# `-Znext-solver=coherence` works around
+# https://github.com/rust-lang/rust/issues/162274 -- remove once that is fixed.
+rustdoc-args = ["-Znext-solver=coherence"]
+
 [lints]
 workspace = true
 
