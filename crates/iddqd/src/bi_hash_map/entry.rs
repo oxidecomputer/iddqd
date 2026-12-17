@@ -1,8 +1,9 @@
-use super::{BiHashItem, BiHashMap, RefMut, entry_indexes::EntryIndexes};
+use super::{BiHashItem, BiHashMap, RefMut};
 use crate::{
     DefaultHashBuilder,
     support::{
         alloc::{Allocator, Global},
+        bi_entry_indexes::BiEntryIndexes,
         map_hash::MapHash,
     },
 };
@@ -281,7 +282,7 @@ impl<'a, T: BiHashItem, S: Clone + BuildHasher, A: Allocator>
         let Ok(index) = self.map.insert_unique_impl(value) else {
             panic!("key already present in map");
         };
-        OccupiedEntry::new(self.map, EntryIndexes::Unique(index))
+        OccupiedEntry::new(self.map, BiEntryIndexes::Unique(index))
     }
 }
 
@@ -294,7 +295,7 @@ pub struct OccupiedEntry<
     A: Allocator = Global,
 > {
     map: &'a mut BiHashMap<T, S, A>,
-    indexes: EntryIndexes,
+    indexes: BiEntryIndexes,
 }
 
 impl<'a, T: BiHashItem, S, A: Allocator> fmt::Debug
@@ -312,7 +313,7 @@ impl<'a, T: BiHashItem, S: Clone + BuildHasher, A: Allocator>
 {
     pub(super) fn new(
         map: &'a mut BiHashMap<T, S, A>,
-        indexes: EntryIndexes,
+        indexes: BiEntryIndexes,
     ) -> Self {
         OccupiedEntry { map, indexes }
     }
@@ -376,7 +377,7 @@ impl<'a, T: BiHashItem, S: Clone + BuildHasher, A: Allocator>
         // Note that `replace_at_indexes` panics if the keys don't match.
         let (index, old_items) =
             self.map.replace_at_indexes(self.indexes, value);
-        self.indexes = EntryIndexes::Unique(index);
+        self.indexes = BiEntryIndexes::Unique(index);
         old_items
     }
 

@@ -1,4 +1,5 @@
 pub(crate) mod alloc;
+pub(crate) mod bi_entry_indexes;
 pub(crate) mod btree_table;
 #[cfg(feature = "daft")]
 pub(crate) mod daft_utils;
