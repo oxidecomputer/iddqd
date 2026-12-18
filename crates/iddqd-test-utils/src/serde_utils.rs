@@ -113,6 +113,13 @@ where
     match M::map_kind() {
         MapKind::Ord => {
             // No sorting required -- we expect the items to be in order.
+            let serialized_items: Vec<TestItem> =
+                serde_json::from_str(&serialized).unwrap();
+            assert_eq!(
+                serialized_items.iter().collect::<Vec<_>>(),
+                map_items,
+                "serialized sequence is in iteration order"
+            );
         }
         MapKind::Hash => {
             // Sort the items, since we don't care about the order.
