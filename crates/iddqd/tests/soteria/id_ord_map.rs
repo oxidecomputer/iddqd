@@ -6,10 +6,9 @@
 //! At these scales the B-tree never exceeds a single leaf node, so Soteria can
 //! execute it directly.
 
-use crate::params::{SEQ_KEYS, SEQ_OPS, nondet_u8_below};
-use core::{
-    cmp::Ordering,
-    hash::{Hash, Hasher},
+use crate::{
+    ord::LawlessKey,
+    params::{SEQ_KEYS, SEQ_OPS, nondet_u8_below},
 };
 use iddqd::{
     IdOrdItem, IdOrdMap,
@@ -30,50 +29,6 @@ impl IdOrdItem for LawfulItem {
     }
     fn upcast_key<'short, 'long: 'short>(long: u8) -> u8 {
         long
-    }
-}
-
-/// A key whose `Ord` is arbitrarily adversarial (lawless): every comparison
-/// returns a fresh nondeterministic `Ordering`, so the order is non-reflexive,
-/// non-transitive, and inconsistent from one call to the next.
-///
-/// This is the symbolic stand-in for arbitrarily buggy user `Ord` code, and the
-/// `Ord` analog of [`LawlessHasher`](crate::hasher::LawlessHasher). `Hash`
-/// stays lawful: the change-detection hash the map caches is not part of what
-/// we're proving here (we already have tests for that).
-#[derive(Clone, Copy, Debug)]
-struct LawlessKey(u8);
-
-impl PartialEq for LawlessKey {
-    fn eq(&self, other: &Self) -> bool {
-        self.cmp(other) == Ordering::Equal
-    }
-}
-
-impl Eq for LawlessKey {}
-
-impl PartialOrd for LawlessKey {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for LawlessKey {
-    fn cmp(&self, _other: &Self) -> Ordering {
-        // A fresh symbolic ordering per call. This is maximally adversarial.
-        let n: u8 = soteria::nondet_bytes();
-        soteria::assume(n < 3);
-        match n {
-            0 => Ordering::Less,
-            1 => Ordering::Equal,
-            _ => Ordering::Greater,
-        }
-    }
-}
-
-impl Hash for LawlessKey {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.0.hash(state);
     }
 }
 
