@@ -141,16 +141,19 @@ impl<T, A: Allocator> core::ops::Deref for GrowHandle<'_, T, A> {
 
 impl<'a, T, A: Allocator> GrowHandle<'a, T, A> {
     /// Returns the index that [`Self::insert`] will assign.
+    ///
+    /// The returned `VacantIndex` borrows this handle.
     #[inline]
-    pub(crate) fn next_index(&self) -> ItemIndex {
-        if self.free_head == ItemIndex::SENTINEL {
+    pub(crate) fn next_index(&self) -> VacantIndex<'_> {
+        let index = if self.free_head == ItemIndex::SENTINEL {
             // `assert_can_grow` enforces `items.len() <= ItemIndex::MAX_VALID`,
             // so this conversion is lossless.
             ItemIndex::new(self.items.len() as u32)
         } else {
             // Use the LIFO slot.
             self.free_head
-        }
+        };
+        VacantIndex { index, _handle: PhantomData }
     }
 
     /// Inserts `value` at [`Self::next_index`] and returns the chosen
@@ -182,6 +185,21 @@ impl<'a, T, A: Allocator> GrowHandle<'a, T, A> {
             self.items.len += 1;
             idx
         }
+    }
+}
+
+/// An index whose slot in the item set is vacant.
+///
+/// Returned by [`GrowHandle::next_index`].
+pub(crate) struct VacantIndex<'h> {
+    index: ItemIndex,
+    _handle: PhantomData<&'h ()>,
+}
+
+impl VacantIndex<'_> {
+    #[inline]
+    pub(crate) fn index(self) -> ItemIndex {
+        self.index
     }
 }
 
