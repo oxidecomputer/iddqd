@@ -1106,6 +1106,22 @@ mod proptest_panic_safety {
         }
 
         #[rule]
+        fn entry_vacant_insert(&mut self, tc: TestCase) {
+            let key = tc.draw(gs::integers::<u32>().max_value(MAX_PANIC_KEY));
+            self.armed_op(
+                &tc,
+                "entry_vacant_insert",
+                PanicSafety::Atomic,
+                |map| {
+                    let entry = map.entry(PanickyKey(key));
+                    if let id_hash_map::Entry::Vacant(entry) = entry {
+                        drop_unarmed(entry.insert(PanickyHashItem { key }));
+                    }
+                },
+            );
+        }
+
+        #[rule]
         fn entry_remove(&mut self, tc: TestCase) {
             let key = tc.draw(gs::integers::<u32>().max_value(MAX_PANIC_KEY));
             self.armed_op(&tc, "entry_remove", PanicSafety::Atomic, |map| {

@@ -154,10 +154,15 @@ impl<'a, T: IdOrdItem> VacantEntry<'a, T> {
     /// value.
     pub fn insert(self, value: T) -> RefMut<'a, T> {
         let map = self.map;
+        // Hash the key before inserting. Hashing runs user code, and once the
+        // item is in the map, a panic there would leave the map changed even
+        // though `insert` panicked.
+        let state = map.tables.state().clone();
+        let hash = map.tables.make_hash(&value);
         let Ok(index) = map.insert_unique_impl(value) else {
             panic!("key already present in map");
         };
-        map.get_by_index_mut(index).expect("index is known to be valid")
+        RefMut::new(state, hash, &mut map.items[index])
     }
 
     /// Sets the value of the entry, and returns an `OccupiedEntry`.

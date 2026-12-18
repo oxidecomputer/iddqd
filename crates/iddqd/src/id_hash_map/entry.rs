@@ -121,10 +121,14 @@ impl<'a, T: IdHashItem, S: Clone + BuildHasher, A: Allocator>
         if !self.hash.is_same_hash(state, value.key()) {
             panic!("key hashes do not match");
         }
+        // To avoid running user code, clone the hasher before inserting, and
+        // build the `RefMut` from the hashes checked above rather than hashing
+        // the keys again.
+        let state = state.clone();
         let Ok(index) = map.insert_unique_impl(value) else {
             panic!("key already present in map");
         };
-        map.get_by_index_mut(index).expect("index is known to be valid")
+        RefMut::new(state, self.hash, &mut map.items[index])
     }
 
     /// Sets the entry to a new value without checking for duplicates or
