@@ -1460,6 +1460,25 @@ mod proptest_panic_safety {
         }
 
         #[rule]
+        fn entry_vacant_insert(&mut self, tc: TestCase) {
+            let key1 = tc.draw(gs::integers::<u32>().max_value(MAX_PANIC_KEY));
+            let key2 = tc.draw(gs::integers::<u32>().max_value(MAX_PANIC_KEY));
+            self.armed_op(
+                &tc,
+                "entry_vacant_insert",
+                PanicSafety::Atomic,
+                |map| {
+                    let entry = map.entry(PanickyKey(key1), PanickyKey(key2));
+                    if let bi_hash_map::Entry::Vacant(entry) = entry {
+                        drop_unarmed(
+                            entry.insert(PanickyHashItem { key1, key2 }),
+                        );
+                    }
+                },
+            );
+        }
+
+        #[rule]
         fn entry_remove(&mut self, tc: TestCase) {
             let key1 = tc.draw(gs::integers::<u32>().max_value(MAX_PANIC_KEY));
             let key2 = tc.draw(gs::integers::<u32>().max_value(MAX_PANIC_KEY));
