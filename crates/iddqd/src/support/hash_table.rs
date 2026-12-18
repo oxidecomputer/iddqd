@@ -33,7 +33,7 @@ use super::hash_table_reference::{HashTable, hash_table};
 use super::{
     ItemIndex,
     alloc::{AllocWrapper, Allocator},
-    item_set::IndexRemap,
+    item_set::{IndexRemap, ItemSet},
     map_hash::MapHash,
 };
 use crate::internal::{
@@ -98,50 +98,60 @@ impl<A: Allocator> MapHashTable<A> {
         self.items.len()
     }
 
-    pub(crate) fn validate(
+    pub(crate) fn validate<T>(
         &self,
-        expected_len: usize,
+        items: &ItemSet<T, A>,
         compactness: ValidateCompact,
     ) -> Result<(), TableValidationError> {
-        if self.len() != expected_len {
+        if self.len() != items.len() {
             table_validation_fail!(
-                "expected length {expected_len}, was {}",
+                "expected length {}, was {}",
+                items.len(),
                 self.len()
             );
         }
+
+        // With the length check above, the duplicate check in either mode
+        // below, and `ItemSet::validate` having run first, this means the table
+        // and the occupied slots of the item set correspond exactly.
+        let mut indexes: Vec<ItemIndex> = Vec::with_capacity(self.len());
+        for stored in self.items.iter() {
+            if items.get(stored.ix).is_none() {
+                table_validation_fail!(
+                    "index {} does not point to an occupied slot in the \
+                     item set",
+                    stored.ix,
+                );
+            }
+            indexes.push(stored.ix);
+        }
+        // A sort and dedup is equivalent to a `BTreeSet`, but is much faster
+        // under the Soteria model checker.
+        indexes.sort_unstable();
 
         match compactness {
             ValidateCompact::Compact => {
                 // All items between 0 (inclusive) and self.len() (exclusive)
                 // are expected to be present, and there are no duplicates.
-                let mut values: Vec<_> =
-                    self.items.iter().map(|h| h.ix).collect();
-                values.sort_unstable();
-                for (i, value) in values.iter().enumerate() {
-                    if value.as_u32() as usize != i {
+                for (i, index) in indexes.iter().enumerate() {
+                    if index.as_u32() as usize != i {
                         table_validation_fail!(
-                            "expected value at index {i} to be {i}, was {value}"
+                            "expected value at index {i} to be {i}, was {index}"
                         );
                     }
                 }
             }
             ValidateCompact::NonCompact => {
                 // There should be no duplicates.
-                //
-                // A sort and dedup is equivalent to a `BTreeSet`, but is much
-                // faster under the Soteria model checker.
-                let mut values: Vec<_> =
-                    self.items.iter().map(|h| h.ix).collect();
-                let total = values.len();
-                values.sort_unstable();
-                values.dedup();
-                if values.len() != total {
+                let total = indexes.len();
+                indexes.dedup();
+                if indexes.len() != total {
                     table_validation_fail!(
                         "expected {} values with no duplicates, but only found \
                          {} values (unique values: {:?})",
                         total,
-                        values.len(),
-                        values,
+                        indexes.len(),
+                        indexes,
                     );
                 }
             }

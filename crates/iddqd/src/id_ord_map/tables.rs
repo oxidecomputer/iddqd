@@ -1,7 +1,10 @@
 use super::IdOrdItem;
 use crate::{
     internal::{ValidateCompact, ValidationError},
-    support::{btree_table::MapBTreeTable, map_hash::MapHash},
+    support::{
+        alloc::Global, btree_table::MapBTreeTable, item_set::ItemSet,
+        map_hash::MapHash,
+    },
 };
 
 #[derive(Clone, Debug, Default)]
@@ -19,14 +22,14 @@ impl IdOrdMapTables {
     }
 
     #[doc(hidden)]
-    pub(super) fn validate(
+    pub(super) fn validate<T>(
         &self,
-        expected_len: usize,
+        items: &ItemSet<T, Global>,
         compactness: ValidateCompact,
     ) -> Result<(), ValidationError> {
-        self.key_to_item.validate(expected_len, compactness).map_err(
-            |error| ValidationError::Table { name: "key_to_item", error },
-        )?;
+        self.key_to_item.validate(items, compactness).map_err(|error| {
+            ValidationError::Table { name: "key_to_item", error }
+        })?;
 
         Ok(())
     }

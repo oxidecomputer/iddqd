@@ -1011,7 +1011,7 @@ impl<T: IdHashItem, S: Clone + BuildHasher, A: Allocator> IdHashMap<T, S, A> {
         compactness: ValidateCompact,
     ) -> Result<(), ValidationError> {
         self.items.validate(compactness)?;
-        self.tables.validate(self.len(), compactness)?;
+        self.tables.validate(&self.items, compactness)?;
         Ok(())
     }
 

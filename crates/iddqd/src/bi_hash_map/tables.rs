@@ -4,6 +4,7 @@ use crate::{
     support::{
         alloc::{Allocator, Global, global_alloc},
         hash_table::MapHashTable,
+        item_set::ItemSet,
         map_hash::MapHash,
     },
 };
@@ -46,18 +47,18 @@ impl<S: Clone + BuildHasher, A: Allocator> BiHashMapTables<S, A> {
         &self.state
     }
 
-    pub(super) fn validate(
+    pub(super) fn validate<T>(
         &self,
-        expected_len: usize,
+        items: &ItemSet<T, A>,
         compactness: ValidateCompact,
     ) -> Result<(), ValidationError> {
-        // Check that all the maps are of the right size.
-        self.k1_to_item.validate(expected_len, compactness).map_err(
-            |error| ValidationError::Table { name: "k1_to_table", error },
-        )?;
-        self.k2_to_item.validate(expected_len, compactness).map_err(
-            |error| ValidationError::Table { name: "k2_to_table", error },
-        )?;
+        // Each table must hold exactly the occupied slots of the item set.
+        self.k1_to_item.validate(items, compactness).map_err(|error| {
+            ValidationError::Table { name: "k1_to_table", error }
+        })?;
+        self.k2_to_item.validate(items, compactness).map_err(|error| {
+            ValidationError::Table { name: "k2_to_table", error }
+        })?;
 
         Ok(())
     }

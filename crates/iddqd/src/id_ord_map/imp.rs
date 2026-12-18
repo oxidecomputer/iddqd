@@ -1002,7 +1002,7 @@ impl<T: IdOrdItem> IdOrdMap<T> {
         T: fmt::Debug,
     {
         self.items.validate(compactness)?;
-        self.tables.validate(self.len(), compactness)?;
+        self.tables.validate(&self.items, compactness)?;
 
         // Check that the indexes are all correct.
 
@@ -1051,7 +1051,7 @@ impl<T: IdOrdItem> IdOrdMap<T> {
         compactness: ValidateCompact,
     ) -> Result<(), ValidationError> {
         self.items.validate(compactness)?;
-        self.tables.validate(self.len(), compactness)?;
+        self.tables.validate(&self.items, compactness)?;
         Ok(())
     }
 
