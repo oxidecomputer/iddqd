@@ -26,7 +26,7 @@ use std::{
     fmt,
     hash::{Hash, Hasher},
     num::NonZeroU32,
-    ops::Bound,
+    ops::{Bound, DerefMut},
 };
 
 #[derive(Clone, Debug)]
@@ -1351,11 +1351,15 @@ fn track_lawless_len(max_len: &mut usize, mode: LyingOrdMode, len: usize) {
     }
 }
 
-fn write_through_distinct(
-    iter: id_ord_map::RangeMut<'_, LyingOrdItem>,
+fn write_through_distinct<I>(
+    iter: I,
     directions: &[Direction],
     duplicate_message: fmt::Arguments<'_>,
-) -> usize {
+) -> usize
+where
+    I: DoubleEndedIterator,
+    I::Item: DerefMut<Target = LyingOrdItem>,
+{
     // Every `RefMut` stays alive until the end of this block, so Miri
     // can detect aliasing violations when we write through them.
     let mut items: Vec<_> = drain_in_directions(iter, directions)
@@ -1498,14 +1502,14 @@ fn panicky_range_map() -> IdOrdMap<PanickyItem> {
 ///
 /// `call` must disarm the countdown once the range is built, so that only
 /// `range*` can panic, and not the iteration after.
-fn sweep_range_panics<F, C>(
-    map: &mut IdOrdMap<PanickyItem>,
+fn sweep_range_panics<M, F, C>(
+    map: &mut M,
     mut call: F,
     mut check_after: C,
 ) -> (usize, usize)
 where
-    F: FnMut(&mut IdOrdMap<PanickyItem>) -> usize,
-    C: FnMut(&IdOrdMap<PanickyItem>),
+    F: FnMut(&mut M) -> usize,
+    C: FnMut(&M),
 {
     let mut panics = 0;
     for countdown in 0.. {
