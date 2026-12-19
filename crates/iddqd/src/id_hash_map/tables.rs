@@ -1,7 +1,10 @@
 use crate::{
     IdHashItem,
     internal::{ValidateCompact, ValidationError},
-    support::{alloc::Allocator, hash_table::MapHashTable, map_hash::MapHash},
+    support::{
+        alloc::Allocator, hash_table::MapHashTable, item_set::ItemSet,
+        map_hash::MapHash,
+    },
 };
 use core::hash::BuildHasher;
 
@@ -32,14 +35,14 @@ impl<S: BuildHasher, A: Allocator> IdHashMapTables<S, A> {
         }
     }
 
-    pub(super) fn validate(
+    pub(super) fn validate<T>(
         &self,
-        expected_len: usize,
+        items: &ItemSet<T, A>,
         compactness: ValidateCompact,
     ) -> Result<(), ValidationError> {
-        self.key_to_item.validate(expected_len, compactness).map_err(
-            |error| ValidationError::Table { name: "key_to_table", error },
-        )?;
+        self.key_to_item.validate(items, compactness).map_err(|error| {
+            ValidationError::Table { name: "key_to_table", error }
+        })?;
 
         Ok(())
     }

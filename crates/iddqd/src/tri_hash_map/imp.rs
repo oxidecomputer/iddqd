@@ -1422,7 +1422,7 @@ impl<T: TriHashItem, S: Clone + BuildHasher, A: Allocator> TriHashMap<T, S, A> {
         compactness: crate::internal::ValidateCompact,
     ) -> Result<(), ValidationError> {
         self.items.validate(compactness)?;
-        self.tables.validate(self.len(), compactness)?;
+        self.tables.validate(&self.items, compactness)?;
         Ok(())
     }
 
