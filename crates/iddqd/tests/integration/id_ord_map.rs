@@ -1,6 +1,6 @@
 use crate::hegel_support::{
-    Direction, drain_in_directions, draw_directions, draw_fill_batch,
-    draw_lookup_key1, draw_shuffle, test_item,
+    DrawnRange, draw_directions, draw_fill_batch, draw_lookup_key1,
+    draw_shuffle, test_item, walk_range, write_through_yielded,
 };
 use hegel::{TestCase, generators as gs};
 use iddqd::{
@@ -20,8 +20,7 @@ use iddqd_test_utils::{
 use std::{
     borrow::Cow,
     cmp::Ordering,
-    collections::VecDeque,
-    ops::{Bound, Deref, RangeBounds},
+    ops::Bound,
     path::{Path, PathBuf},
 };
 
@@ -281,203 +280,49 @@ impl CompactnessChange {
     }
 }
 
-#[derive(Debug)]
-enum DrawnRange {
-    Range(u8, u8),
-    RangeInclusive(u8, u8),
-    RangeFrom(u8),
-    RangeTo(u8),
-    RangeToInclusive(u8),
-    RangeFull,
-    Bounds(Bound<u8>, Bound<u8>),
-}
-
-impl DrawnRange {
-    fn draw(tc: &TestCase, naive: &NaiveMap) -> Self {
-        let shape = tc.draw(gs::sampled_from(&RangeShape::ALL));
-        let start = draw_lookup_key1(tc, naive);
-        // Reusing the start key half the time makes empty ranges like `3..3`
-        // common. Drawing the two keys independently makes backwards ranges
-        // common too.
-        let end = if tc.draw(gs::booleans()) {
-            start
-        } else {
-            draw_lookup_key1(tc, naive)
-        };
-        match shape {
-            RangeShape::Range => Self::Range(start, end),
-            RangeShape::RangeInclusive => Self::RangeInclusive(start, end),
-            RangeShape::RangeFrom => Self::RangeFrom(start),
-            RangeShape::RangeTo => Self::RangeTo(end),
-            RangeShape::RangeToInclusive => Self::RangeToInclusive(end),
-            RangeShape::RangeFull => Self::RangeFull,
-            RangeShape::Bounds => {
-                let kinds = [
-                    Bound::Included(()),
-                    Bound::Excluded(()),
-                    Bound::Unbounded,
-                ];
-                let start_kind: Bound<()> = tc.draw(gs::sampled_from(&kinds));
-                let end_kind: Bound<()> = tc.draw(gs::sampled_from(&kinds));
-                Self::Bounds(start_kind.map(|()| start), end_kind.map(|()| end))
-            }
+fn drawn_range<'a>(
+    drawn: &'a DrawnRange<u8>,
+    map: &'a IdOrdMap<TestItem>,
+) -> id_ord_map::Range<'a, TestItem> {
+    match drawn {
+        DrawnRange::Range(start, end) => {
+            map.range(TestKey1::new(start)..TestKey1::new(end))
         }
-    }
-
-    fn bounds(&self) -> (Bound<u8>, Bound<u8>) {
-        match *self {
-            Self::Range(start, end) => {
-                (Bound::Included(start), Bound::Excluded(end))
-            }
-            Self::RangeInclusive(start, end) => {
-                (Bound::Included(start), Bound::Included(end))
-            }
-            Self::RangeFrom(start) => {
-                (Bound::Included(start), Bound::Unbounded)
-            }
-            Self::RangeTo(end) => (Bound::Unbounded, Bound::Excluded(end)),
-            Self::RangeToInclusive(end) => {
-                (Bound::Unbounded, Bound::Included(end))
-            }
-            Self::RangeFull => (Bound::Unbounded, Bound::Unbounded),
-            Self::Bounds(start, end) => (start, end),
+        DrawnRange::RangeInclusive(start, end) => {
+            map.range(TestKey1::new(start)..=TestKey1::new(end))
         }
-    }
-
-    fn naive_items<'a>(&self, naive: &'a NaiveMap) -> VecDeque<&'a TestItem> {
-        let bounds = self.bounds();
-        let mut items: Vec<_> =
-            naive.iter().filter(|item| bounds.contains(&item.key1)).collect();
-        items.sort_by_key(|item| item.key1);
-        items.into()
-    }
-
-    fn range<'a>(
-        &'a self,
-        map: &'a IdOrdMap<TestItem>,
-    ) -> id_ord_map::Range<'a, TestItem> {
-        match self {
-            Self::Range(start, end) => {
-                map.range(TestKey1::new(start)..TestKey1::new(end))
-            }
-            Self::RangeInclusive(start, end) => {
-                map.range(TestKey1::new(start)..=TestKey1::new(end))
-            }
-            Self::RangeFrom(start) => map.range(TestKey1::new(start)..),
-            Self::RangeTo(end) => map.range(..TestKey1::new(end)),
-            Self::RangeToInclusive(end) => map.range(..=TestKey1::new(end)),
-            Self::RangeFull => map.range::<TestKey1<'_>, _>(..),
-            Self::Bounds(start, end) => map.range((
-                start.as_ref().map(TestKey1::new),
-                end.as_ref().map(TestKey1::new),
-            )),
-        }
-    }
-
-    fn range_mut<'a>(
-        &'a self,
-        map: &'a mut IdOrdMap<TestItem>,
-    ) -> id_ord_map::RangeMut<'a, TestItem> {
-        match self {
-            Self::Range(start, end) => {
-                map.range_mut(TestKey1::new(start)..TestKey1::new(end))
-            }
-            Self::RangeInclusive(start, end) => {
-                map.range_mut(TestKey1::new(start)..=TestKey1::new(end))
-            }
-            Self::RangeFrom(start) => map.range_mut(TestKey1::new(start)..),
-            Self::RangeTo(end) => map.range_mut(..TestKey1::new(end)),
-            Self::RangeToInclusive(end) => map.range_mut(..=TestKey1::new(end)),
-            Self::RangeFull => map.range_mut(..),
-            Self::Bounds(start, end) => map.range_mut((
-                start.as_ref().map(TestKey1::new),
-                end.as_ref().map(TestKey1::new),
-            )),
-        }
-    }
-
-    fn compare_key(&self, key: &TestKey1<'_>) -> Ordering {
-        let (start, end) = self.bounds();
-        let before_start = match start {
-            Bound::Included(start) => *key < TestKey1::new(&start),
-            Bound::Excluded(start) => *key <= TestKey1::new(&start),
-            Bound::Unbounded => false,
-        };
-        if before_start {
-            return Ordering::Less;
-        }
-        let after_end = match end {
-            Bound::Included(end) => *key > TestKey1::new(&end),
-            Bound::Excluded(end) => *key >= TestKey1::new(&end),
-            Bound::Unbounded => false,
-        };
-        if after_end { Ordering::Greater } else { Ordering::Equal }
+        DrawnRange::RangeFrom(start) => map.range(TestKey1::new(start)..),
+        DrawnRange::RangeTo(end) => map.range(..TestKey1::new(end)),
+        DrawnRange::RangeToInclusive(end) => map.range(..=TestKey1::new(end)),
+        DrawnRange::RangeFull => map.range::<TestKey1<'_>, _>(..),
+        DrawnRange::Bounds(start, end) => map.range((
+            start.as_ref().map(TestKey1::new),
+            end.as_ref().map(TestKey1::new),
+        )),
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-enum RangeShape {
-    Range,
-    RangeInclusive,
-    RangeFrom,
-    RangeTo,
-    RangeToInclusive,
-    RangeFull,
-    Bounds,
-}
-
-impl RangeShape {
-    const ALL: [Self; 7] = [
-        Self::Range,
-        Self::RangeInclusive,
-        Self::RangeFrom,
-        Self::RangeTo,
-        Self::RangeToInclusive,
-        Self::RangeFull,
-        Self::Bounds,
-    ];
-}
-
-fn walk_range<I>(
-    iter: I,
-    directions: &[Direction],
-    mut expected: VecDeque<&TestItem>,
-) -> Vec<I::Item>
-where
-    I: DoubleEndedIterator,
-    I::Item: Deref<Target = TestItem>,
-{
-    let yielded = drain_in_directions(iter, directions);
-    let mut items = Vec::with_capacity(yielded.len());
-    for (direction, actual) in yielded {
-        let expected_item = match direction {
-            Direction::Front => expected.pop_front(),
-            Direction::Back => expected.pop_back(),
-        };
-        let Some(expected_item) = expected_item else {
-            panic!("range yielded {:?}, expected end", *actual);
-        };
-        assert_eq!(&*actual, expected_item);
-        items.push(actual);
-    }
-    assert!(expected.is_empty(), "range ended early, expected {expected:?}");
-    items
-}
-
-fn write_through_yielded(
-    yielded: Vec<id_ord_map::RefMut<'_, TestItem>>,
-    naive: &mut NaiveMap,
-) {
-    // These writes check that changes made through `range_mut` and
-    // `range_by_mut` reach the map. Appending to the value always changes it,
-    // so a lost write can't go unnoticed.
-    for mut item in yielded {
-        item.value.push('+');
-        naive
-            .get1_mut(item.key1)
-            .expect("an item yielded by a mutable range is in the naive map")
-            .value
-            .push('+');
+fn drawn_range_mut<'a>(
+    drawn: &'a DrawnRange<u8>,
+    map: &'a mut IdOrdMap<TestItem>,
+) -> id_ord_map::RangeMut<'a, TestItem> {
+    match drawn {
+        DrawnRange::Range(start, end) => {
+            map.range_mut(TestKey1::new(start)..TestKey1::new(end))
+        }
+        DrawnRange::RangeInclusive(start, end) => {
+            map.range_mut(TestKey1::new(start)..=TestKey1::new(end))
+        }
+        DrawnRange::RangeFrom(start) => map.range_mut(TestKey1::new(start)..),
+        DrawnRange::RangeTo(end) => map.range_mut(..TestKey1::new(end)),
+        DrawnRange::RangeToInclusive(end) => {
+            map.range_mut(..=TestKey1::new(end))
+        }
+        DrawnRange::RangeFull => map.range_mut(..),
+        DrawnRange::Bounds(start, end) => map.range_mut((
+            start.as_ref().map(TestKey1::new),
+            end.as_ref().map(TestKey1::new),
+        )),
     }
 }
 
@@ -757,38 +602,48 @@ impl IdOrdMapMachine {
 
     #[rule]
     fn range(&mut self, tc: TestCase) {
-        let drawn = DrawnRange::draw(&tc, &self.naive);
+        let drawn =
+            DrawnRange::draw(&tc, |tc| draw_lookup_key1(tc, &self.naive));
         let directions = draw_directions(&tc);
-        let iter = drawn.range(&self.map);
-        walk_range(iter, &directions, drawn.naive_items(&self.naive));
+        let iter = drawn_range(&drawn, &self.map);
+        let expected = drawn.naive_items(&self.naive, |item| item.key1);
+        walk_range(iter, &directions, expected);
     }
 
     #[rule]
     fn range_mut(&mut self, tc: TestCase) {
-        let drawn = DrawnRange::draw(&tc, &self.naive);
+        let drawn =
+            DrawnRange::draw(&tc, |tc| draw_lookup_key1(tc, &self.naive));
         let directions = draw_directions(&tc);
-        let iter = drawn.range_mut(&mut self.map);
-        let yielded =
-            walk_range(iter, &directions, drawn.naive_items(&self.naive));
+        let iter = drawn_range_mut(&drawn, &mut self.map);
+        let expected = drawn.naive_items(&self.naive, |item| item.key1);
+        let yielded = walk_range(iter, &directions, expected);
         write_through_yielded(yielded, &mut self.naive);
         self.check_valid(CompactnessChange::NoChange);
     }
 
     #[rule]
     fn range_by(&mut self, tc: TestCase) {
-        let drawn = DrawnRange::draw(&tc, &self.naive);
+        let drawn =
+            DrawnRange::draw(&tc, |tc| draw_lookup_key1(tc, &self.naive));
         let directions = draw_directions(&tc);
-        let iter = self.map.range_by(|key| drawn.compare_key(&key));
-        walk_range(iter, &directions, drawn.naive_items(&self.naive));
+        let iter = self.map.range_by(|key| {
+            drawn.compare_key_by(|bound| (*key).cmp(&TestKey1::new(bound)))
+        });
+        let expected = drawn.naive_items(&self.naive, |item| item.key1);
+        walk_range(iter, &directions, expected);
     }
 
     #[rule]
     fn range_by_mut(&mut self, tc: TestCase) {
-        let drawn = DrawnRange::draw(&tc, &self.naive);
+        let drawn =
+            DrawnRange::draw(&tc, |tc| draw_lookup_key1(tc, &self.naive));
         let directions = draw_directions(&tc);
-        let iter = self.map.range_by_mut(|key| drawn.compare_key(&key));
-        let yielded =
-            walk_range(iter, &directions, drawn.naive_items(&self.naive));
+        let iter = self.map.range_by_mut(|key| {
+            drawn.compare_key_by(|bound| (*key).cmp(&TestKey1::new(bound)))
+        });
+        let expected = drawn.naive_items(&self.naive, |item| item.key1);
+        let yielded = walk_range(iter, &directions, expected);
         write_through_yielded(yielded, &mut self.naive);
         self.check_valid(CompactnessChange::NoChange);
     }
