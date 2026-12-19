@@ -41,7 +41,11 @@
 //! A stale index would let a later insert reuse the slot and produce a
 //! duplicate.
 
-use super::{ItemIndex, item_set::IndexRemap, map_hash::MapHash};
+use super::{
+    ItemIndex,
+    item_set::{IndexRemap, VacantIndex},
+    map_hash::MapHash,
+};
 use crate::internal::{
     TableValidationError, ValidateCompact, table_validation_fail,
 };
@@ -229,7 +233,7 @@ impl MapBTreeTable {
 
     pub(crate) fn prepare_insert<K, Q, F>(
         &mut self,
-        index: ItemIndex,
+        index: VacantIndex<'_>,
         key: &Q,
         lookup: F,
     ) -> PreparedBTreeInsert<'_>
@@ -238,6 +242,7 @@ impl MapBTreeTable {
         Q: ?Sized + Comparable<K>,
         F: Fn(ItemIndex) -> K,
     {
+        let index = index.index();
         match self.items.entry(cmp_with_index(index, key, lookup)) {
             Entry::Occupied(_) => {
                 panic!("internal map already contains index {index}")
@@ -498,34 +503,29 @@ mod tests {
     /// succeeds — any stray user-Ord invocation would panic the test.
     #[test]
     fn remap_indexes_does_not_call_user_ord() {
-        // Build an IndexRemap with holes. This yields holes = [1, 3].
+        // Setup uses the user `Ord`, so the trigger is off.
         let mut set: ItemSet<PanickingKey, Global> = ItemSet::new();
+        let mut table = MapBTreeTable::new();
         for i in 0..5u32 {
-            set.assert_can_grow().insert(PanickingKey(i * 10));
+            let grow_handle = set.assert_can_grow();
+            let key = PanickingKey(i * 10);
+            let prepared =
+                table.prepare_insert(grow_handle.next_index(), &key, |ix| {
+                    grow_handle[ix].clone()
+                });
+            grow_handle.insert(key);
+            prepared.insert();
         }
-        set.remove(ItemIndex::new(1));
-        set.remove(ItemIndex::new(3));
+
+        // Build an IndexRemap with holes. This yields holes = [1, 3].
+        for ix in [1u32, 3] {
+            let ix = ItemIndex::new(ix);
+            table.remove_exact(ix);
+            set.remove(ix);
+        }
         let remap = set.compact();
         set.shrink_capacity_to_fit();
         assert!(!remap.is_identity(), "remap should carry two holes");
-
-        // A MapBTreeTable populated to match the pre-compaction live indexes
-        // 0, 2, 4 — these are the indexes the outer map would have stored
-        // before shrink. Setup uses the user `Ord`, so the trigger is off.
-        let mut table = MapBTreeTable::new();
-        let pre_lookup = |ix: ItemIndex| -> PanickingKey {
-            match ix.as_u32() {
-                0 => PanickingKey(0),
-                2 => PanickingKey(20),
-                4 => PanickingKey(40),
-                _ => panic!("unexpected index in pre-compaction lookup: {ix}"),
-            }
-        };
-        for ix in [0u32, 2, 4] {
-            let ix = ItemIndex::new(ix);
-            let key = pre_lookup(ix);
-            table.prepare_insert(ix, &key, pre_lookup).insert();
-        }
         assert_eq!(table.len(), 3);
         assert_eq!(
             table
@@ -558,12 +558,18 @@ mod tests {
     /// panic before rewriting anything.
     #[test]
     fn remap_indexes_panics_before_rewriting_on_vacated_index() {
+        let mut set: ItemSet<u32, Global> = ItemSet::new();
         let mut table = MapBTreeTable::new();
         let lookup = |ix: ItemIndex| -> u32 { ix.as_u32() };
-        for ix in [0u32, 2, 4] {
-            let ix = ItemIndex::new(ix);
-            table.prepare_insert(ix, &lookup(ix), lookup).insert();
+        for i in 0..5u32 {
+            let grow_handle = set.assert_can_grow();
+            let prepared =
+                table.prepare_insert(grow_handle.next_index(), &i, lookup);
+            grow_handle.insert(i);
+            prepared.insert();
         }
+        table.remove_exact(ItemIndex::new(1));
+        table.remove_exact(ItemIndex::new(3));
 
         // 0 -> 0, 2 -> 1, and 4 is (wrongly) marked vacated.
         let remap = IndexRemap::Permuted(alloc::vec![
@@ -611,6 +617,7 @@ mod tests {
     /// lying implementations), but this is more convenient.
     #[test]
     fn prepare_insert_under_lying_equal_does_not_spuriously_panic() {
+        let mut set: ItemSet<LyingKey, Global> = ItemSet::new();
         let mut table = MapBTreeTable::new();
         let lookup = |ix: ItemIndex| -> LyingKey { LyingKey(ix.as_u32() * 10) };
 
@@ -618,20 +625,25 @@ mod tests {
         // the B-tree's root holds more than one element, so the descent below
         // actually invokes the comparator.
         for i in 0..4u32 {
-            let ix = ItemIndex::new(i);
-            let key = lookup(ix);
-            table.prepare_insert(ix, &key, lookup).insert();
+            let grow_handle = set.assert_can_grow();
+            let key = LyingKey(i * 10);
+            let prepared =
+                table.prepare_insert(grow_handle.next_index(), &key, lookup);
+            grow_handle.insert(key);
+            prepared.insert();
         }
         assert_eq!(table.len(), 4);
 
         // Arm the lie and prepare an insert at a fresh index. Under the
         // un-tiebroken comparator this panics inside `prepare_insert`.
         LIE_ORD.with(|c| c.set(Some(Ordering::Equal)));
-        let fresh_ix = ItemIndex::new(100);
+        let grow_handle = set.assert_can_grow();
         let fresh_key = LyingKey(999);
-        let prepared = table.prepare_insert(fresh_ix, &fresh_key, lookup);
+        let prepared =
+            table.prepare_insert(grow_handle.next_index(), &fresh_key, lookup);
         LIE_ORD.with(|c| c.set(None));
 
+        grow_handle.insert(fresh_key);
         prepared.insert();
         assert_eq!(table.len(), 5);
     }

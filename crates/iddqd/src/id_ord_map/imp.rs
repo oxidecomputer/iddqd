@@ -1828,12 +1828,12 @@ impl<T: IdOrdItem> IdOrdMap<T> {
         // `GrowHandle::insert`, so the type system enforces that we cannot
         // reach the push without the cap check.
         let grow_handle = self.items.assert_can_grow();
-        let next_index = grow_handle.next_index();
         let key = value.key();
-        let insert =
-            self.tables.key_to_item.prepare_insert(next_index, &key, |index| {
-                grow_handle[index].key()
-            });
+        let insert = self.tables.key_to_item.prepare_insert(
+            grow_handle.next_index(),
+            &key,
+            |index| grow_handle[index].key(),
+        );
         drop(key);
 
         // Commit the item set push *before* the B-tree commit.
@@ -1853,7 +1853,7 @@ impl<T: IdOrdItem> IdOrdMap<T> {
         // panic, but this is defensively coded. (But in any case this is quite
         // theoretical -- most Rust code in the wild is likely not prepared for
         // allocator panics that don't abort.)
-        grow_handle.insert(value);
+        let next_index = grow_handle.insert(value);
         insert.insert();
 
         next_index
