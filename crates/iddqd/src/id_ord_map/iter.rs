@@ -260,7 +260,7 @@ unsafe fn ref_mut_at<'a, T: IdOrdItem>(
     // lifetime of `items`. This is exactly what `get_mut` requires.
     let item: &'a mut T = unsafe { items.get_mut(index) };
     let hash = tables.make_hash(item);
-    RefMut::new(tables.state().clone(), hash, item)
+    RefMut::new(hash, item)
 }
 
 /// An iterator over the elements of a [`IdOrdMap`] by ownership.

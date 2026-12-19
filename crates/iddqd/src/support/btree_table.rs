@@ -55,24 +55,26 @@ use core::{cmp::Ordering, hash::Hash, iter::Copied, ops::Bound};
 use equivalent::Comparable;
 use iddqd_btree::{BTree, Entry, OccupiedEntry, VacantEntry};
 
+/// Hash state used for ordered key change detection.
+///
+/// We use foldhash directly here because we allow compiling with std but
+/// without the default-hasher. std turns on foldhash but not the default
+/// hasher.
+///
+/// `FixedState::with_seed` XORs the passed in seed with a fixed high-entropy
+/// value.
+pub(crate) const HASH_STATE: foldhash::fast::FixedState =
+    foldhash::fast::FixedState::with_seed(0);
+
 /// A B-tree-based table with an external comparator.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct MapBTreeTable {
     items: BTree<ItemIndex>,
-    // We use foldhash directly here because we allow compiling with std but
-    // without the default-hasher. std turns on foldhash but not the default
-    // hasher.
-    hash_state: foldhash::fast::FixedState,
 }
 
 impl MapBTreeTable {
     pub(crate) const fn new() -> Self {
-        Self {
-            items: BTree::new(),
-            // FixedState::with_seed XORs the passed in seed with a fixed
-            // high-entropy value.
-            hash_state: foldhash::fast::FixedState::with_seed(0),
-        }
+        Self { items: BTree::new() }
     }
 
     #[doc(hidden)]
@@ -376,12 +378,8 @@ impl MapBTreeTable {
         self.items.into_iter()
     }
 
-    pub(crate) fn state(&self) -> &foldhash::fast::FixedState {
-        &self.hash_state
-    }
-
-    pub(crate) fn compute_hash<K: Hash>(&self, key: K) -> MapHash {
-        MapHash::compute(&self.hash_state, key)
+    pub(crate) fn compute_hash<K: Hash>(key: K) -> MapHash {
+        MapHash::compute(&HASH_STATE, key)
     }
 }
 

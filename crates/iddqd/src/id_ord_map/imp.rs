@@ -11,7 +11,6 @@ use crate::{
         alloc::{Global, global_alloc},
         btree_table::MapBTreeTable,
         item_set::ItemSet,
-        map_hash::MapHash,
     },
 };
 use core::{cmp::Ordering, fmt, ops::RangeBounds};
@@ -1671,7 +1670,6 @@ impl<T: IdOrdItem> IdOrdMap<T> {
     where
         F: for<'b> FnMut(RefMut<'b, T>) -> bool,
     {
-        let hash_state = self.tables.state().clone();
         let items = &mut self.items;
         // This variable is:
         //
@@ -1714,8 +1712,8 @@ impl<T: IdOrdItem> IdOrdMap<T> {
                     .expect("all indexes are present in self.items");
                 // Use T::key(item) rather than item.key() to force the key
                 // trait function to be called for T rather than &mut T.
-                let hash = MapHash::compute(&hash_state, T::key(item));
-                f(RefMut::new(hash_state.clone(), hash, item))
+                let hash = MapBTreeTable::compute_hash(T::key(item));
+                f(RefMut::new(hash, item))
             };
 
             if retain {
@@ -1779,10 +1777,9 @@ impl<T: IdOrdItem> IdOrdMap<T> {
         &'a mut self,
         index: ItemIndex,
     ) -> Option<RefMut<'a, T>> {
-        let state = self.tables.state().clone();
         let item = self.items.get_mut(index)?;
         let hash = self.tables.make_hash(item);
-        Some(RefMut::new(state, hash, item))
+        Some(RefMut::new(hash, item))
     }
 
     pub(super) fn insert_unique_impl(
