@@ -1,8 +1,6 @@
 use super::{
     Entry, IntoIter, Iter, IterMut, OccupiedEntry, RefMut, VacantEntry,
-    entry::OccupiedEntryRef,
-    entry_indexes::{DisjointKeys, EntryIndexes},
-    tables::BiHashMapTables,
+    entry::OccupiedEntryRef, tables::BiHashMapTables,
 };
 use crate::{
     BiHashItem, DefaultHashBuilder,
@@ -12,6 +10,7 @@ use crate::{
     support::{
         ItemIndex,
         alloc::{Allocator, Global, global_alloc},
+        bi_entry_indexes::{BiDisjointKeys, BiEntryIndexes},
         fmt_utils::StrDisplayAsDebug,
         hash_table,
         item_set::ItemSet,
@@ -1897,7 +1896,7 @@ impl<T: BiHashItem, S: Clone + BuildHasher, A: Allocator> BiHashMap<T, S, A> {
                 drop(key2);
                 Entry::Occupied(OccupiedEntry::new(
                     self,
-                    EntryIndexes::Unique(index1),
+                    BiEntryIndexes::Unique(index1),
                 ))
             }
             (None, None) => {
@@ -1911,7 +1910,7 @@ impl<T: BiHashItem, S: Clone + BuildHasher, A: Allocator> BiHashMap<T, S, A> {
                 drop(key2);
                 Entry::Occupied(OccupiedEntry::new(
                     self,
-                    EntryIndexes::NonUnique { index1, index2 },
+                    BiEntryIndexes::NonUnique { index1, index2 },
                 ))
             }
         }
@@ -2142,15 +2141,15 @@ impl<T: BiHashItem, S: Clone + BuildHasher, A: Allocator> BiHashMap<T, S, A> {
 
     fn prepare_entry_index_removal(
         &self,
-        indexes: EntryIndexes,
+        indexes: BiEntryIndexes,
     ) -> Vec<PreparedDuplicate> {
         match indexes {
-            EntryIndexes::Unique(index) => {
+            BiEntryIndexes::Unique(index) => {
                 PreparedDuplicate::from_indexes([Some(index)], |index| {
                     self.prepare_duplicate(index)
                 })
             }
-            EntryIndexes::NonUnique { index1, index2 } => {
+            BiEntryIndexes::NonUnique { index1, index2 } => {
                 PreparedDuplicate::from_indexes([index1, index2], |index| {
                     self.prepare_duplicate(index)
                 })
@@ -2221,13 +2220,13 @@ impl<T: BiHashItem, S: Clone + BuildHasher, A: Allocator> BiHashMap<T, S, A> {
 
     pub(super) fn get_by_entry_index(
         &self,
-        indexes: EntryIndexes,
+        indexes: BiEntryIndexes,
     ) -> OccupiedEntryRef<'_, T> {
         match indexes {
-            EntryIndexes::Unique(index) => OccupiedEntryRef::Unique(
+            BiEntryIndexes::Unique(index) => OccupiedEntryRef::Unique(
                 self.items.get(index).expect("index is valid"),
             ),
-            EntryIndexes::NonUnique { index1, index2 } => {
+            BiEntryIndexes::NonUnique { index1, index2 } => {
                 let by_key1 = index1
                     .map(|k| self.items.get(k).expect("key1 index is valid"));
                 let by_key2 = index2
@@ -2239,17 +2238,17 @@ impl<T: BiHashItem, S: Clone + BuildHasher, A: Allocator> BiHashMap<T, S, A> {
 
     pub(super) fn get_by_entry_index_mut(
         &mut self,
-        indexes: EntryIndexes,
+        indexes: BiEntryIndexes,
     ) -> OccupiedEntryMut<'_, T, S> {
         match indexes.disjoint_keys() {
-            DisjointKeys::Unique(index) => {
+            BiDisjointKeys::Unique(index) => {
                 let item = self.items.get_mut(index).expect("index is valid");
                 let state = self.tables.state.clone();
                 let hashes =
                     self.tables.make_hashes::<T>(&item.key1(), &item.key2());
                 OccupiedEntryMut::Unique(RefMut::new(state, hashes, item))
             }
-            DisjointKeys::Key1(index1) => {
+            BiDisjointKeys::Key1(index1) => {
                 let item =
                     self.items.get_mut(index1).expect("key1 index is valid");
                 let state = self.tables.state.clone();
@@ -2260,7 +2259,7 @@ impl<T: BiHashItem, S: Clone + BuildHasher, A: Allocator> BiHashMap<T, S, A> {
                     by_key2: None,
                 }
             }
-            DisjointKeys::Key2(index2) => {
+            BiDisjointKeys::Key2(index2) => {
                 let item =
                     self.items.get_mut(index2).expect("key2 index is valid");
                 let state = self.tables.state.clone();
@@ -2271,7 +2270,7 @@ impl<T: BiHashItem, S: Clone + BuildHasher, A: Allocator> BiHashMap<T, S, A> {
                     by_key2: Some(RefMut::new(state, hashes, item)),
                 }
             }
-            DisjointKeys::Key12(indexes) => {
+            BiDisjointKeys::Key12(indexes) => {
                 let state = self.tables.state.clone();
                 let mut items = self.items.get_disjoint_mut(indexes);
                 let item1 = items[0].take().expect("key1 index is valid");
@@ -2358,7 +2357,7 @@ impl<T: BiHashItem, S: Clone + BuildHasher, A: Allocator> BiHashMap<T, S, A> {
 
     pub(super) fn remove_by_entry_index(
         &mut self,
-        indexes: EntryIndexes,
+        indexes: BiEntryIndexes,
     ) -> Vec<T> {
         let prepared = self.prepare_entry_index_removal(indexes);
         let mut old_items = Vec::with_capacity(prepared.len());
@@ -2471,11 +2470,11 @@ impl<T: BiHashItem, S: Clone + BuildHasher, A: Allocator> BiHashMap<T, S, A> {
 
     pub(super) fn replace_at_indexes(
         &mut self,
-        indexes: EntryIndexes,
+        indexes: BiEntryIndexes,
         value: T,
     ) -> (ItemIndex, Vec<T>) {
         match indexes {
-            EntryIndexes::Unique(index) => {
+            BiEntryIndexes::Unique(index) => {
                 {
                     let old_item = &self.items[index];
                     if old_item.key1() != value.key1() {
@@ -2492,7 +2491,7 @@ impl<T: BiHashItem, S: Clone + BuildHasher, A: Allocator> BiHashMap<T, S, A> {
 
                 (index, old_items)
             }
-            EntryIndexes::NonUnique { index1, index2 } => {
+            BiEntryIndexes::NonUnique { index1, index2 } => {
                 let prepared = self.prepare_insert_overwrite(&value);
 
                 if prepared.index1 != index1 {

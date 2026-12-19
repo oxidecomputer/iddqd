@@ -5,7 +5,6 @@
 #[cfg(feature = "daft")]
 mod daft_impls;
 mod entry;
-mod entry_indexes;
 pub(crate) mod imp;
 mod iter;
 #[cfg(feature = "proptest")]
