@@ -9,6 +9,7 @@ use crate::{
     support::{
         ItemIndex,
         alloc::{Global, global_alloc},
+        btree_table::MapBTreeTable,
         item_set::ItemSet,
         map_hash::MapHash,
     },
@@ -492,7 +493,10 @@ impl<T: IdOrdItem> IdOrdMap<T> {
         // committed.
         let remap = self.items.compact();
         if !remap.is_identity() {
-            self.tables.key_to_item.remap_indexes(&remap);
+            MapBTreeTable::remap_indexes(
+                [&mut self.tables.key_to_item],
+                &remap,
+            );
         }
         self.items.shrink_capacity_to_fit();
     }
@@ -540,7 +544,10 @@ impl<T: IdOrdItem> IdOrdMap<T> {
         // See `shrink_to_fit` for the rationale behind the sequence.
         let remap = self.items.compact();
         if !remap.is_identity() {
-            self.tables.key_to_item.remap_indexes(&remap);
+            MapBTreeTable::remap_indexes(
+                [&mut self.tables.key_to_item],
+                &remap,
+            );
         }
         self.items.shrink_capacity_to(min_capacity);
     }

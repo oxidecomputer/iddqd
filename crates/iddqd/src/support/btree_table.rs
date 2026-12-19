@@ -292,7 +292,7 @@ impl MapBTreeTable {
         self.items.retain(|index| f(*index));
     }
 
-    /// Rewrites every stored index via `remap`.
+    /// Rewrites every stored index in `tables` via `remap`.
     ///
     /// Called after [`ItemSet::compact`] compacts the backing items buffer.
     /// Each stored index needs to be rewritten to point at the item's new
@@ -306,12 +306,15 @@ impl MapBTreeTable {
     /// O(N) with no comparator calls and no allocations.
     ///
     /// [`ItemSet::compact`]: super::item_set::ItemSet::compact
-    pub(crate) fn remap_indexes(&mut self, remap: &IndexRemap) {
-        // Walk the B-tree twice: once to check every index, then once to
+    pub(crate) fn remap_indexes<const N: usize>(
+        tables: [&mut Self; N],
+        remap: &IndexRemap,
+    ) {
+        // Walk the B-trees twice: once to check every index, then once to
         // rewrite them.
         //
         // Why? `remap.remap` panics if compaction vacated the index. That can't
-        // happen while the B-tree is structurally sound and only holds valid
+        // happen while the B-trees are structurally sound and only hold valid
         // indexes. But suppose it did, and we checked and rewrote in a single
         // walk. What would happen then?
         //
@@ -322,15 +325,24 @@ impl MapBTreeTable {
         //   no-duplicate-index invariant.
         //
         // With two walks, the first one panics before anything is rewritten,
-        // and the tree is unchanged.
-        for &index in self.items.iter() {
-            remap.remap(index);
+        // and the trees are unchanged.
+        //
+        // With more than one tree, every tree must be checked before any are
+        // rewritten. Otherwise, a panic while checking a later tree would leave
+        // some trees rewritten and others not. (This is all defense in depth --
+        // we generally assume the trees are structurally sound.)
+        for table in &tables {
+            for &index in table.items.iter() {
+                remap.remap(index);
+            }
         }
         // `remap` is injective on the indexes stored here (compaction assigns
         // each occupied slot a distinct new position), so distinct entries
         // stay distinct.
-        for index in self.items.iter_mut() {
-            *index = remap.remap(*index);
+        for table in tables {
+            for index in table.items.iter_mut() {
+                *index = remap.remap(*index);
+            }
         }
     }
 
@@ -527,7 +539,7 @@ mod tests {
         // Arm the trigger: any call into `PanickingKey::cmp` during the
         // rebuild below will panic this test.
         PANIC_TRIGGER.with(|c| c.set(true));
-        table.remap_indexes(&remap);
+        MapBTreeTable::remap_indexes([&mut table], &remap);
         PANIC_TRIGGER.with(|c| c.set(false));
 
         // Remap 0 -> 0, 2 -> 1, 4 -> 2, and key order is preserved, so the
@@ -564,7 +576,7 @@ mod tests {
 
         let result =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                table.remap_indexes(&remap)
+                MapBTreeTable::remap_indexes([&mut table], &remap)
             }));
         assert!(result.is_err(), "remap of a vacated index should panic");
 
