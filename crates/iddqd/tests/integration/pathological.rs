@@ -132,75 +132,85 @@ impl IdOrdItem for DropPanicOrdItem {
 }
 
 #[test]
-fn id_ord_insert_key_drop_panic_leaves_map_valid() {
-    let mut map = IdOrdMap::<DropPanicOrdItem>::new();
-
-    // Panic on the *first* key drop after arming. The exact code path exercised
-    // depends on the impl, but the broader claim is that a key `Drop` panic at
-    // any point during `insert_unique` must leave the map valid.
-    DROPS_UNTIL_PANIC.with(|c| c.set(Some(1)));
-    let panicked = catch_panic(|| {
-        map.insert_unique(DropPanicOrdItem { id: 1 })
-            .expect("insert_unique should not return Err here");
-    })
-    .is_none();
-    assert!(panicked, "expected the armed key Drop to panic the insert");
-
-    let validation =
-        map.validate(ValidateCompact::NonCompact, ValidateChaos::No);
-    assert!(validation.is_ok(), "{validation:?}");
+fn id_ord_insert_key_drop_panic_leaves_map_unchanged() {
+    // The exact code path each drop exercises depends on the impl, but the
+    // broader claim is that a key `Drop` panic at any point during
+    // `insert_unique` must leave the map unchanged.
+    sweep_id_ord_key_drop_panics("insert_unique", |map| {
+        map.insert_unique(DropPanicOrdItem { id: 100 })
+            .expect("id 100 is vacant");
+    });
 }
 
 #[test]
-fn id_ord_insert_key_drop_panic_during_commit_leaves_map_valid() {
-    let mut map = IdOrdMap::<DropPanicOrdItem>::new();
-
-    // Skip the first drop (which falls in the duplicate-check window) and panic
-    // on the second, which lands between `prepare_insert` and the final commit.
-    // This is why IdOrdMap uses two-phase commit.
+fn id_ord_remove_key_drop_panic_leaves_map_unchanged() {
+    // The remove path drops keys in this order:
     //
-    // If a future refactor stops creating a second key, this test fails loudly
-    // via `assert!(panicked)`. (At that point the test should maybe be
-    // deleted.)
-    DROPS_UNTIL_PANIC.with(|c| c.set(Some(2)));
-    let panicked = catch_panic(|| {
-        map.insert_unique(DropPanicOrdItem { id: 1 })
-            .expect("insert_unique should not return Err here");
-    })
-    .is_none();
-    assert!(panicked, "expected the armed key Drop to panic the insert");
-
-    let validation =
-        map.validate(ValidateCompact::NonCompact, ValidateChaos::No);
-    assert!(validation.is_ok(), "{validation:?}");
-}
-
-#[test]
-fn id_ord_remove_key_drop_panic_leaves_map_valid() {
-    let mut map = IdOrdMap::<DropPanicOrdItem>::new();
-    map.insert_unique(DropPanicOrdItem { id: 1 })
-        .expect("insert_unique on fresh map should succeed");
-
-    // The remove path drops three keys, in this order:
-    //
-    // 1. The temporary the B-tree comparator builds from the stored item
-    //    during the lookup.
+    // 1. The temporaries the B-tree comparator builds from the stored items
+    //    during the lookup, one per comparison.
     // 2. The caller's key, once the lookup is done.
-    // 3. The key `remove_by_index` builds to locate the tree entry, dropped
+    // 3. The temporaries the comparator builds during `prepare_remove`'s own
+    //    descent, one per comparison.
+    // 4. The key `remove_by_index` builds to locate the tree entry, dropped
     //    after `prepare_remove` and before the commit.
     //
-    // Panicking on the third drop lands the panic in the post-`prepare_remove`,
+    // Panicking on the last drop lands the panic in the post-`prepare_remove`,
     // pre-commit window, which is the one that matters.
-    DROPS_UNTIL_PANIC.with(|c| c.set(Some(3)));
-    let panicked = catch_panic(|| {
-        let _ = map.remove(DropPanicOrdKey { id: 1 });
-    })
-    .is_none();
-    assert!(panicked, "expected the armed key Drop to panic the remove");
+    sweep_id_ord_key_drop_panics("remove", |map| {
+        map.remove(DropPanicOrdKey { id: 5 }).expect("id 5 is present");
+    });
+}
 
-    let validation =
-        map.validate(ValidateCompact::NonCompact, ValidateChaos::No);
-    assert!(validation.is_ok(), "{validation:?}");
+// Panic on each key drop in turn, until `op` no longer panics.
+fn sweep_id_ord_key_drop_panics<F>(op_name: &str, mut op: F)
+where
+    F: FnMut(&mut IdOrdMap<DropPanicOrdItem>),
+{
+    let mut panics = 0;
+    for drops_until_panic in 1.. {
+        let mut map = IdOrdMap::<DropPanicOrdItem>::new();
+        for id in 0..16 {
+            map.insert_unique(DropPanicOrdItem { id })
+                .expect("ids 0..16 are distinct");
+        }
+        let ids_before = sorted_keys(&map, |item| item.id);
+
+        DROPS_UNTIL_PANIC.with(|c| c.set(Some(drops_until_panic)));
+        let result =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                op(&mut map)
+            }));
+        DROPS_UNTIL_PANIC.with(|c| c.set(None));
+        let Err(payload) = result else {
+            break;
+        };
+        assert_eq!(
+            payload.downcast_ref::<&str>(),
+            Some(&"DropPanicOrdKey drop panic"),
+            "{op_name} with key drop {drops_until_panic} panicking panics \
+             from the key drop",
+        );
+        panics += 1;
+
+        map.validate(ValidateCompact::NonCompact, ValidateChaos::No)
+            .unwrap_or_else(|err| {
+                panic!(
+                    "{op_name} with key drop {drops_until_panic} panicking \
+                     leaves the map valid: {err}"
+                )
+            });
+        let ids_after = sorted_keys(&map, |item| item.id);
+        assert_eq!(
+            ids_after, ids_before,
+            "{op_name} with key drop {drops_until_panic} panicking leaves \
+             the map unchanged"
+        );
+    }
+    assert!(
+        panics >= 2,
+        "{op_name} panics on at least two different key drops \
+         (got {panics})"
+    );
 }
 
 // Test: The hash/Eq panic fires inside `make_hash`, after the `&mut T` has been
