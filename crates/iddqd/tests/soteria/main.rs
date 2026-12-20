@@ -17,5 +17,6 @@ mod btree;
 mod hasher;
 mod id_hash_map;
 mod id_ord_map;
+mod ord;
 mod params;
 mod tri_hash_map;
