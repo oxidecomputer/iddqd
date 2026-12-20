@@ -7,4 +7,4 @@ BiHashMap<TestItem, RandomState>: 112
 TriHashMap<TestItem, DefaultHashBuilder>: 136
 TriHashMap<TestItem, RandomState>: 144
 
-IdOrdMap<TestItem>: 64
+IdOrdMap<TestItem>: 56

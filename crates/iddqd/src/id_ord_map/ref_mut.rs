@@ -1,5 +1,5 @@
 use super::IdOrdItem;
-use crate::support::map_hash::MapHash;
+use crate::support::{btree_table::HASH_STATE, map_hash::MapHash};
 use core::{
     fmt,
     ops::{Deref, DerefMut},
@@ -50,12 +50,8 @@ pub struct RefMut<'a, T: IdOrdItem> {
 
 impl<'a, T: IdOrdItem> RefMut<'a, T> {
     #[inline]
-    pub(super) fn new(
-        state: foldhash::fast::FixedState,
-        hash: MapHash,
-        borrowed: &'a mut T,
-    ) -> Self {
-        let inner = RefMutInner { state, hash, borrowed };
+    pub(super) fn new(hash: MapHash, borrowed: &'a mut T) -> Self {
+        let inner = RefMutInner { hash, borrowed };
         Self { inner: Some(inner) }
     }
 
@@ -71,7 +67,7 @@ impl<'a, T: IdOrdItem> RefMut<'a, T> {
     pub fn reborrow<'b>(&'b mut self) -> RefMut<'b, T> {
         let inner = self.inner.as_mut().unwrap();
         let borrowed = &mut *inner.borrowed;
-        RefMut::new(inner.state.clone(), inner.hash.clone(), borrowed)
+        RefMut::new(inner.hash.clone(), borrowed)
     }
 }
 
@@ -110,7 +106,6 @@ impl<'a, T: IdOrdItem + fmt::Debug> fmt::Debug for RefMut<'a, T> {
 }
 
 struct RefMutInner<'a, T: IdOrdItem> {
-    state: foldhash::fast::FixedState,
     hash: MapHash,
     borrowed: &'a mut T,
 }
@@ -119,7 +114,7 @@ impl<'a, T: IdOrdItem> RefMutInner<'a, T> {
     #[inline]
     fn into_ref(self) -> &'a T {
         let borrowed: &'a T = self.borrowed;
-        if !self.hash.is_same_hash(&self.state, borrowed.key()) {
+        if !self.hash.is_same_hash(&HASH_STATE, borrowed.key()) {
             panic!("key changed during RefMut borrow");
         }
 

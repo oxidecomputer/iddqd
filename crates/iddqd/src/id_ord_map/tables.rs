@@ -17,10 +17,6 @@ impl IdOrdMapTables {
         Self { key_to_item: MapBTreeTable::new() }
     }
 
-    pub(super) fn state(&self) -> &foldhash::fast::FixedState {
-        self.key_to_item.state()
-    }
-
     #[doc(hidden)]
     pub(super) fn validate<T>(
         &self,
@@ -35,6 +31,6 @@ impl IdOrdMapTables {
     }
 
     pub(super) fn make_hash<T: IdOrdItem>(&self, item: &T) -> MapHash {
-        self.key_to_item.compute_hash(item.key())
+        MapBTreeTable::compute_hash(item.key())
     }
 }
