@@ -1052,6 +1052,42 @@ fn id_hash_flip_key_insert_overwrite_inserts_under_stale_hash() {
     );
 }
 
+/// Tests `insert_overwrite`'s occupied case, with a key that changes after the
+/// first call.
+#[test]
+fn id_hash_flip_key_insert_overwrite_replaces_present_item() {
+    let mut map: IdHashMap<FlipItem, _> = IdHashMap::with_capacity_and_hasher(
+        8,
+        foldhash::fast::FixedState::with_seed(0),
+    );
+    for id in 0..8u32 {
+        map.insert_unique(FlipItem::plain(id)).unwrap();
+    }
+
+    let displaced =
+        map.insert_overwrite(FlipItem::flips_after_first_key_call(3, 42));
+    let displaced = displaced.expect("the first key call found item 3");
+    assert_eq!((displaced.id, displaced.flip_id), (3, 3));
+
+    assert_eq!(map.len(), 8);
+    let mut ids: Vec<_> =
+        map.iter().map(|item| (item.id, item.flip_id)).collect();
+    ids.sort_unstable();
+    assert_eq!(
+        ids,
+        [(0, 0), (1, 1), (2, 2), (3, 42), (4, 4), (5, 5), (6, 6), (7, 7)],
+    );
+    assert!(map.get(&3u32).is_none());
+    assert!(map.get(&42u32).is_none());
+    assert_eq!(
+        map.validate(ValidateCompact::NonCompact).map_err(|e| e.to_string()),
+        Err("item at index 3 has no key1 index".to_owned()),
+    );
+    map.validate_structural(ValidateCompact::NonCompact).expect(
+        "map remains structurally sound after a flip-key insert_overwrite",
+    );
+}
+
 #[test]
 fn id_hash_flip_key_from_iter_unique_inserts_under_stale_hash() {
     let map =
