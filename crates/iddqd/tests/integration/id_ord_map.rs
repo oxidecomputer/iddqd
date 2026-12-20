@@ -1736,6 +1736,23 @@ mod proptest_panic_safety {
             );
         }
 
+        #[rule]
+        fn shrink_to_fit(&mut self, tc: TestCase) {
+            self.armed_op(&tc, "shrink_to_fit", PanicSafety::Atomic, |map| {
+                map.shrink_to_fit();
+            });
+        }
+
+        #[rule]
+        fn shrink_to(&mut self, tc: TestCase) {
+            let min_capacity = tc.draw(
+                gs::integers::<usize>().max_value(MAX_PANIC_KEY as usize),
+            );
+            self.armed_op(&tc, "shrink_to", PanicSafety::Atomic, |map| {
+                map.shrink_to(min_capacity);
+            });
+        }
+
         #[invariant(always_run)]
         fn check_post_op(&mut self, _: TestCase) {
             let Some(p) = self.pending.take() else {
