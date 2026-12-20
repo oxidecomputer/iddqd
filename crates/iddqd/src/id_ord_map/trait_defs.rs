@@ -41,8 +41,14 @@ use core::hash::Hash;
 pub trait IdOrdItem {
     /// The key type.
     ///
-    /// The [`Ord`] implementation is used for ordered comparisons, while the
-    /// [`Hash`] implementation is used for [`RefMut`]'s change detection.
+    /// The [`Ord`] implementation is used for ordered comparisons.
+    ///
+    /// The [`Hash`] implementation is used:
+    ///
+    /// * For [`RefMut`]'s change detection.
+    /// * To check that a value inserted through a [`VacantEntry`] has the key
+    ///   passed into [`IdOrdMap::entry`].
+    ///
     /// Ideally [`Hash`] would only be required on the methods that need it, but
     /// we require it here due to limitations in current versions of Rust.
     ///
@@ -55,6 +61,8 @@ pub trait IdOrdItem {
     /// hash collisions.)
     ///
     /// [`RefMut`]: crate::id_ord_map::RefMut
+    /// [`VacantEntry`]: crate::id_ord_map::VacantEntry
+    /// [`IdOrdMap::entry`]: crate::IdOrdMap::entry
     type Key<'a>: Ord + Hash
     where
         Self: 'a;

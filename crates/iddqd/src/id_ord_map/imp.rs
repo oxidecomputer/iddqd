@@ -225,17 +225,22 @@ impl<T: IdOrdItem> IdOrdMap<T> {
         for value in iter {
             // It would be nice to use insert_unique here, but that would return
             // a `DuplicateItem<T, &T>`, which can only be converted into an
-            // owned value if T: Clone. Doing this via the Entry API means we
-            // can return a `DuplicateItem<T>` without requiring T to be Clone.
-            match map.entry(value.key()) {
-                Entry::Occupied(entry) => {
-                    let duplicate = entry.remove();
+            // owned value if T: Clone. Looking up the index and removing the
+            // duplicate by index means we can return a `DuplicateItem<T>`
+            // without requiring T to be Clone. (We don't go through the Entry
+            // API, because `entry` hashes the key for its vacant case, which
+            // would call the user's `Hash` for no reason.)
+            match map.find_index_by_key(value.key()) {
+                Some(index) => {
+                    let duplicate = map
+                        .remove_by_index(index)
+                        .expect("index is known to be valid");
                     return Err(DuplicateItem::__internal_new(
                         value,
                         vec![duplicate],
                     ));
                 }
-                Entry::Vacant(_) => {
+                None => {
                     map.insert_known_unique_impl(value);
                 }
             }
@@ -1358,10 +1363,14 @@ impl<T: IdOrdItem> IdOrdMap<T> {
     pub fn entry(&mut self, key: T::Key<'_>) -> Entry<'_, T> {
         // See the "Mutable lookups take owned keys" section in the crate docs
         // for why this takes `T::Key<'_>` rather than a `Q`.
-        match self.find_index_by_key(key) {
-            Some(index) => Entry::Occupied(OccupiedEntry::new(self, index)),
-            None => Entry::Vacant(VacantEntry::new(self)),
+        let key = T::upcast_key(key);
+        if let Some(index) = self.find_index(&key) {
+            drop(key);
+            return Entry::Occupied(OccupiedEntry::new(self, index));
         }
+        let hash = MapBTreeTable::compute_hash(&key);
+        drop(key);
+        Entry::Vacant(VacantEntry::new(self, hash))
     }
 
     /// Returns the first item in the map. The key of this item is the minimum

@@ -20,7 +20,10 @@ use iddqd_test_utils::{
 use std::{
     borrow::Cow,
     cmp::Ordering,
+    fmt,
+    hash::{Hash, Hasher},
     ops::Bound,
+    panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
 };
 
@@ -861,8 +864,8 @@ fn entry_examples() {
 }
 
 #[test]
-#[should_panic = "key already present in map"]
-fn or_insert_ref_panics_for_present_key() {
+#[should_panic = "key hashes do not match"]
+fn or_insert_ref_panics_for_non_matching_key() {
     let v1 = TestItem::new(0, 'a', "foo", "value");
     let mut map = IdOrdMap::make_new();
     map.insert_unique(v1.clone()).expect("insert_unique succeeded");
@@ -870,13 +873,13 @@ fn or_insert_ref_panics_for_present_key() {
     let v2 = TestItem::new(1, 'a', "bar", "value");
     let entry = map.entry(v2.key());
     assert!(matches!(entry, id_ord_map::Entry::Vacant(_)));
-    // Try inserting v1, which is present in the map.
+    // Try inserting v1, whose key isn't the entry's key.
     entry.or_insert_ref(v1);
 }
 
 #[test]
-#[should_panic = "key already present in map"]
-fn or_insert_panics_for_present_key() {
+#[should_panic = "key hashes do not match"]
+fn or_insert_panics_for_non_matching_key() {
     let v1 = TestItem::new(0, 'a', "foo", "value");
     let mut map = IdOrdMap::make_new();
     map.insert_unique(v1.clone()).expect("insert_unique succeeded");
@@ -884,26 +887,105 @@ fn or_insert_panics_for_present_key() {
     let v2 = TestItem::new(1, 'a', "bar", "value");
     let entry = map.entry(v2.key());
     assert!(matches!(entry, id_ord_map::Entry::Vacant(_)));
-    // Try inserting v1, which is present in the map.
+    // Try inserting v1, whose key isn't the entry's key.
     entry.or_insert(v1);
 }
 
-#[test]
-#[should_panic = "key already present in map"]
-fn insert_entry_panics_for_present_key() {
-    let v1 = TestItem::new(0, 'a', "foo", "value");
-    let mut map = IdOrdMap::make_new();
-    map.insert_unique(v1.clone()).expect("insert_unique succeeded");
-
-    let v2 = TestItem::new(1, 'a', "bar", "value");
-    let entry = map.entry(v2.key());
-    assert!(matches!(entry, id_ord_map::Entry::Vacant(_)));
-    // Try inserting v1, which is present in the map.
-    if let id_ord_map::Entry::Vacant(vacant_entry) = entry {
-        vacant_entry.insert_entry(v1);
-    } else {
-        panic!("Expected Vacant entry");
+fn assert_vacant_inserts_leave_map_unchanged<T, E>(
+    map: &mut IdOrdMap<T>,
+    entry: E,
+    value: &T,
+    expected_panic: &str,
+) where
+    T: IdOrdItem + Clone + PartialEq + fmt::Debug,
+    E: Fn(&mut IdOrdMap<T>) -> id_ord_map::Entry<'_, T>,
+{
+    let before = map.clone();
+    let inserts: [(&str, VacantInsert<T>); 3] = [
+        ("insert", |entry, item| {
+            entry.insert(item);
+        }),
+        ("insert_ref", |entry, item| {
+            entry.insert_ref(item);
+        }),
+        ("insert_entry", |entry, item| {
+            entry.insert_entry(item);
+        }),
+    ];
+    for (name, insert) in inserts {
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            let id_ord_map::Entry::Vacant(vacant) = entry(map) else {
+                panic!("expected VacantEntry");
+            };
+            insert(vacant, value.clone());
+        }));
+        let payload = result.expect_err("inserting the value panics");
+        assert_eq!(
+            payload.downcast_ref::<&str>(),
+            Some(&expected_panic),
+            "{name}",
+        );
+        assert_eq!(*map, before, "{name} left the map unchanged");
+        map.validate(ValidateCompact::Compact, ValidateChaos::No)
+            .expect("map is valid after the panic");
     }
+}
+
+type VacantInsert<T> = fn(id_ord_map::VacantEntry<'_, T>, T);
+
+#[test]
+fn vacant_insert_with_non_matching_key_leaves_map_unchanged() {
+    let v1 = TestItem::new(0, 'a', "foo", "value");
+    let v2 = TestItem::new(1, 'b', "bar", "value");
+    let v3 = TestItem::new(2, 'c', "baz", "value");
+    let mut map = IdOrdMap::make_new();
+    map.insert_unique(v1).expect("insert_unique succeeded");
+
+    assert_vacant_inserts_leave_map_unchanged(
+        &mut map,
+        |map| map.entry(v2.key()),
+        &v3,
+        "key hashes do not match",
+    );
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ConstantHashItem {
+    id: u32,
+}
+
+impl IdOrdItem for ConstantHashItem {
+    type Key<'a> = ConstantHashKey;
+
+    fn key(&self) -> Self::Key<'_> {
+        ConstantHashKey(self.id)
+    }
+
+    id_upcast!();
+}
+
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct ConstantHashKey(u32);
+
+impl Hash for ConstantHashKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        // This is a trivially correct hash.
+        0u32.hash(state);
+    }
+}
+
+#[test]
+fn vacant_insert_with_colliding_present_key_leaves_map_unchanged() {
+    let mut map = IdOrdMap::new();
+    map.insert_unique(ConstantHashItem { id: 0 })
+        .expect("insert_unique succeeded");
+
+    assert_vacant_inserts_leave_map_unchanged(
+        &mut map,
+        |map| map.entry(ConstantHashKey(1)),
+        &ConstantHashItem { id: 0 },
+        "key already present in map",
+    );
 }
 
 #[test]
