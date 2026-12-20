@@ -1141,18 +1141,23 @@ impl<T: IdOrdItem> IdOrdMap<T> {
     /// ```
     #[doc(alias = "insert")]
     pub fn insert_overwrite(&mut self, value: T) -> Option<T> {
-        // Go through the entry API so all user code is called before any table
-        // mutation. A panic in user code therefore leaves the map in its
+        // Look up the index directly so all user code is called before any
+        // table mutation. A panic in user code therefore leaves the map in its
         // pre-call state.
         //
-        // In the vacant case, the Entry lookup has already established that the
-        // key is unique. Calling `vacant.insert_entry` would route back through
-        // `insert_unique_impl` and check for duplicates again, while
-        // `vacant.insert` would also create a `RefMut` and hash the key. We use
-        // `insert_known_unique_impl` instead, which avoids both.
-        match self.entry(value.key()) {
-            Entry::Occupied(mut occupied) => Some(occupied.insert(value)),
-            Entry::Vacant(_) => {
+        // * In the occupied (Some) case, we replace the item in its slot
+        //   directly. Going through `OccupiedEntry` would check for key
+        //   equality a second time, which is unnecessary. (Even under an
+        //   adversarial/lawless Ord, the map remains structurally sound.)
+        //
+        // * In the vacant case, the lookup has already established that
+        //   the key is unique. Calling `insert_unique_impl` would check
+        //   for duplicates again, and going through a `VacantEntry`
+        //   would also create a `RefMut` and hash the key. We use
+        //   `insert_known_unique_impl` instead, which avoids both.
+        match self.find_index_by_key(value.key()) {
+            Some(index) => Some(self.items.replace(index, value)),
+            None => {
                 self.insert_known_unique_impl(value);
                 None
             }

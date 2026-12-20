@@ -1098,6 +1098,40 @@ fn id_ord_flip_key_insert_overwrite_inserts_logical_duplicate() {
     );
 }
 
+/// Tests `insert_overwrite`'s occupied case, with a key that changes after the
+/// first call.
+#[test]
+fn id_ord_flip_key_insert_overwrite_replaces_present_item() {
+    let mut map = IdOrdMap::<FlipItem>::new();
+    // Insert 3 items -- they fit in one leaf whether `--cfg
+    // iddqd_btree_small_nodes` is enabled or not.
+    for id in 0..3u32 {
+        map.insert_unique(FlipItem::plain(id)).unwrap();
+    }
+
+    let displaced =
+        map.insert_overwrite(FlipItem::flips_after_first_key_call(1, 42));
+    let displaced = displaced.expect("the first key call found item 1");
+    assert_eq!((displaced.id, displaced.flip_id), (1, 1));
+
+    assert_eq!(map.len(), 3);
+    assert_eq!(
+        sorted_keys(&map, |item| (item.id, item.flip_id)),
+        [(0, 0), (1, 42), (2, 2)],
+    );
+    assert!(map.get(&1u32).is_none());
+    let flipped = map.get(&42u32).expect("key 42 finds the new item");
+    assert_eq!((flipped.id, flipped.flip_id), (1, 42));
+    assert_eq!(
+        map.validate(ValidateCompact::NonCompact, ValidateChaos::No)
+            .map_err(|e| e.to_string()),
+        Err("item at index 2 has no key1 index".to_owned()),
+    );
+    map.validate_structural(ValidateCompact::NonCompact).expect(
+        "map remains structurally sound after a flip-key insert_overwrite",
+    );
+}
+
 #[test]
 fn id_ord_flip_key_from_iter_unique_inserts_logical_duplicate() {
     let map = IdOrdMap::<FlipItem>::from_iter_unique([
