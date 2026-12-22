@@ -406,6 +406,16 @@ pub(crate) enum CompactnessChange {
 }
 
 impl CompactnessChange {
+    /// Returns an instance of `Self` corresponding to the number of elements
+    /// displaced during an overwrite.
+    ///
+    /// If 0 or 1 items are displaced, the compactness of the map doesn't
+    /// change. If 2 or more items are displaced, there's a new hole in the item
+    /// set.
+    pub(crate) fn for_overwrite(displaced: usize) -> Self {
+        if displaced < 2 { Self::NoChange } else { Self::NoLongerCompact }
+    }
+
     /// Applies this compactness change to the given compactness state.
     pub(crate) fn apply(self, compactness: ValidateCompact) -> ValidateCompact {
         match self {

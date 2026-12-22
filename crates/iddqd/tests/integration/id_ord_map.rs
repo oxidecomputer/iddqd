@@ -349,7 +349,9 @@ impl IdOrdMapMachine {
             map_dups, naive_dup,
             "map and naive map should agree on insert_overwrite dup"
         );
-        self.check_valid(CompactnessChange::NoLongerCompact);
+        // `insert_overwrite` can displace at most one item, so the compactness
+        // of the set doesn't change.
+        self.check_valid(CompactnessChange::NoChange);
     }
 
     #[rule]
@@ -373,7 +375,9 @@ impl IdOrdMapMachine {
             map_res, naive_res,
             "map and naive map should agree on Entry::insert"
         );
-        self.check_valid(CompactnessChange::NoLongerCompact);
+        // `Entry::insert` can displace at most one item, so the compactness of
+        // the set doesn't change.
+        self.check_valid(CompactnessChange::NoChange);
     }
 
     #[rule]

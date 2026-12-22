@@ -307,7 +307,7 @@ impl TriHashMapMachine {
             map_dups, naive_dups,
             "map and naive map should agree on insert_overwrite dups"
         );
-        self.check_valid(CompactnessChange::NoLongerCompact);
+        self.check_valid(CompactnessChange::for_overwrite(naive_dups.len()));
     }
 
     #[rule]
