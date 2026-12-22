@@ -281,34 +281,34 @@ impl BiHashMapMachine {
             map_dups, naive_dups,
             "map and naive map should agree on insert_overwrite dups"
         );
-        self.check_valid(CompactnessChange::NoLongerCompact);
+        self.check_valid(CompactnessChange::for_overwrite(naive_dups.len()));
     }
 
     #[rule]
     fn entry_insert_overwrite(&mut self, tc: TestCase) {
         let item = tc.draw(test_item());
-        let map_res = match self.map.entry(item.key1(), item.key2()) {
+        let mut map_dups = match self.map.entry(item.key1(), item.key2()) {
             bi_hash_map::Entry::Occupied(mut entry) => {
-                let mut dups = entry.insert(item.clone());
-                dups.sort();
-                Some(dups)
+                entry.insert(item.clone())
             }
-            bi_hash_map::Entry::Vacant(_) => None,
+            bi_hash_map::Entry::Vacant(_) => Vec::new(),
         };
+        map_dups.sort();
 
         let occupied = self.naive.get1(item.key1).is_some()
             || self.naive.get2(item.key2).is_some();
-        let naive_res = occupied.then(|| {
-            let mut dups = self.naive.insert_overwrite(item.clone());
-            dups.sort();
-            dups
-        });
+        let mut naive_dups = if occupied {
+            self.naive.insert_overwrite(item.clone())
+        } else {
+            Vec::new()
+        };
+        naive_dups.sort();
 
         assert_eq!(
-            map_res, naive_res,
+            map_dups, naive_dups,
             "map and naive map should agree on Entry::insert dups"
         );
-        self.check_valid(CompactnessChange::NoLongerCompact);
+        self.check_valid(CompactnessChange::for_overwrite(naive_dups.len()));
     }
 
     #[rule]
