@@ -3,6 +3,10 @@
 <!-- next-header -->
 ## Unreleased - ReleaseDate
 
+### Added
+
+- `Entry::or_insert_ref`, `Entry::or_insert_with_ref` and `VacantEntry::insert_ref` for `IdHashMap` and `BiHashMap`, matching `IdOrdMap`. These return a shared reference rather than a `RefMut`. For `BiHashMap`, where an entry can match two different items, the `Entry` methods return an `OccupiedEntryRef`.
+
 ### Changed
 
 - `IdOrdMap`'s `VacantEntry::insert`, `insert_ref` and `insert_entry` now panic if the value's key hashes differently from the key passed into `IdOrdMap::entry`. Also applies to the `Entry::or_insert` family of methods.

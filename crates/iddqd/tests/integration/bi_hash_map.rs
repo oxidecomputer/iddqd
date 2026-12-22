@@ -784,6 +784,37 @@ fn entry_examples() {
         assert_eq!(item5_mut.as_unique().unwrap().into_ref(), &item5);
     }
 
+    // Add another item using or_insert_ref.
+    let item7 = TestItem::new(3, 'f', "x", "v");
+    let item7_ref =
+        map.entry(item7.key1(), item7.key2()).or_insert_ref(item7.clone());
+    assert_eq!(item7_ref.as_unique(), Some(&item7));
+
+    // Add another item using or_insert_with_ref.
+    let item8 = TestItem::new(4, 'g', "x", "v");
+    let item8_ref = map
+        .entry(item8.key1(), item8.key2())
+        .or_insert_with_ref(|| item8.clone());
+    assert_eq!(item8_ref.as_unique(), Some(&item8));
+
+    // item9 conflicts with both item7 and item8, so it should *not* be inserted
+    // via this path.
+    let item9 = TestItem::new(3, 'g', "x", "v");
+    let entry_ref =
+        map.entry(item9.key1(), item9.key2()).or_insert_ref(item9.clone());
+    assert!(entry_ref.is_non_unique());
+    assert_eq!(entry_ref.by_key1(), Some(&item7));
+    assert_eq!(entry_ref.by_key2(), Some(&item8));
+
+    // Similarly, item9 should *not* be inserted via the or_insert_with_ref
+    // path.
+    let entry_ref =
+        map.entry(item9.key1(), item9.key2()).or_insert_with_ref(|| {
+            panic!("or_insert_with_ref called for existing keys")
+        });
+    assert_eq!(entry_ref.by_key1(), Some(&item7));
+    assert_eq!(entry_ref.by_key2(), Some(&item8));
+
     // item6 conflicts with both item3 and item5, so `and_modify` should be
     // called twice.
     let item6 = TestItem::new(2, 'c', "x", "v");
@@ -876,6 +907,34 @@ fn insert_panics_for_non_matching_key2() {
     assert!(matches!(entry, bi_hash_map::Entry::Vacant(_)));
     // Try inserting v2 which matches v1's key1 but not key2.
     entry.or_insert(v2);
+}
+
+#[test]
+#[should_panic = "key1 hashes do not match"]
+fn insert_ref_panics_for_non_matching_key1() {
+    let v1 = TestItem::new(0, 'a', "foo", "value");
+    let mut map = BiHashMap::<TestItem, HashBuilder, Alloc>::make_new();
+    map.insert_unique(v1.clone()).expect("insert_unique succeeded");
+
+    let v2 = TestItem::new(1, 'b', "bar", "value");
+    let entry = map.entry(TestKey1::new(&2), TestKey2::new('b'));
+    assert!(matches!(entry, bi_hash_map::Entry::Vacant(_)));
+    // Try inserting v2, which matches the entry's key2 but not key1.
+    entry.or_insert_ref(v2);
+}
+
+#[test]
+#[should_panic = "key2 hashes do not match"]
+fn insert_ref_panics_for_non_matching_key2() {
+    let v1 = TestItem::new(0, 'a', "foo", "value");
+    let mut map = BiHashMap::<TestItem, HashBuilder, Alloc>::make_new();
+    map.insert_unique(v1.clone()).expect("insert_unique succeeded");
+
+    let v2 = TestItem::new(1, 'b', "bar", "value");
+    let entry = map.entry(TestKey1::new(&1), TestKey2::new('c'));
+    assert!(matches!(entry, bi_hash_map::Entry::Vacant(_)));
+    // Try inserting v2, which matches the entry's key1 but not key2.
+    entry.or_insert_ref(v2);
 }
 
 #[test]

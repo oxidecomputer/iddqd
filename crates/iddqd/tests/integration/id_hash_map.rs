@@ -595,6 +595,29 @@ fn entry_examples() {
         .or_insert_with(|| panic!("or_insert_with called for existing key"));
     assert_eq!(item3_mut.into_ref(), &item3);
 
+    // Add another item using or_insert_ref.
+    let item5 = TestItem::new(2, 'c', "z", "w");
+    let item5_ref = map.entry(item5.key()).or_insert_ref(item5.clone());
+    assert_eq!(item5_ref, &item5);
+
+    // Add another item using or_insert_with_ref.
+    let item6 = TestItem::new(3, 'd', "a", "b");
+    let item6_ref = map.entry(item6.key()).or_insert_with_ref(|| item6.clone());
+    assert_eq!(item6_ref, &item6);
+
+    // item7 is similar to item5 except with a different value.
+    let item7 = TestItem::new(2, 'c', "z", "yet-another-value");
+    // item7 should *not* be inserted via this path.
+    let item5_ref = map.entry(item7.key()).or_insert_ref(item7.clone());
+    assert_eq!(item5_ref, &item5);
+
+    // Similarly, item7 should *not* be inserted via the or_insert_with_ref
+    // path.
+    let item5_ref = map.entry(item7.key()).or_insert_with_ref(|| {
+        panic!("or_insert_with_ref called for existing key")
+    });
+    assert_eq!(item5_ref, &item5);
+
     // The and_modify path should be called, however.
     let mut and_modify_called = false;
     map.entry(item4.key()).and_modify(|_| and_modify_called = true);
@@ -613,6 +636,20 @@ fn insert_panics_for_non_matching_key() {
     assert!(matches!(entry, id_hash_map::Entry::Vacant(_)));
     // Try inserting v1, which is present in the map.
     entry.or_insert(v1);
+}
+
+#[test]
+#[should_panic = "key hashes do not match"]
+fn insert_ref_panics_for_non_matching_key() {
+    let v1 = TestItem::new(0, 'a', "foo", "value");
+    let mut map = IdHashMap::<_, HashBuilder, Alloc>::make_new();
+    map.insert_unique(v1.clone()).expect("insert_unique succeeded");
+
+    let v2 = TestItem::new(1, 'a', "bar", "value");
+    let entry = map.entry(v2.key());
+    assert!(matches!(entry, id_hash_map::Entry::Vacant(_)));
+    // Try inserting v1, whose key isn't the entry's key.
+    entry.or_insert_ref(v1);
 }
 
 #[test]
