@@ -208,7 +208,7 @@ impl<'a, T: IdOrdItem> VacantEntry<'a, T> {
 /// enum.
 pub struct OccupiedEntry<'a, T: IdOrdItem> {
     map: &'a mut IdOrdMap<T>,
-    // index is a valid index into the map's internal hash table.
+    // index is a valid index into the map's internal B-tree table.
     index: ItemIndex,
 }
 

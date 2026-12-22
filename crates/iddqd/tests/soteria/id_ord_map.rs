@@ -53,7 +53,8 @@ impl IdOrdItem for LawlessItem {
 /// works correctly.
 ///
 /// This is a smoke test that does minimal symbolic execution -- all it does is
-/// validate that `cfg(soteria)` works against the real std `BTreeMap`.
+/// validate that `cfg(soteria)` works against the real iddqd-btree
+/// `BTree`.
 #[soteria::test]
 fn lawful_roundtrip() {
     let mut map: IdOrdMap<LawfulItem> = IdOrdMap::new();
