@@ -41,7 +41,7 @@ impl<S: BuildHasher, A: Allocator> IdHashMapTables<S, A> {
         compactness: ValidateCompact,
     ) -> Result<(), ValidationError> {
         self.key_to_item.validate(items, compactness).map_err(|error| {
-            ValidationError::Table { name: "key_to_table", error }
+            ValidationError::Table { name: "key_to_item", error }
         })?;
 
         Ok(())

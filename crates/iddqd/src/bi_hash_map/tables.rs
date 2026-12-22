@@ -54,10 +54,10 @@ impl<S: Clone + BuildHasher, A: Allocator> BiHashMapTables<S, A> {
     ) -> Result<(), ValidationError> {
         // Each table must hold exactly the occupied slots of the item set.
         self.k1_to_item.validate(items, compactness).map_err(|error| {
-            ValidationError::Table { name: "k1_to_table", error }
+            ValidationError::Table { name: "k1_to_item", error }
         })?;
         self.k2_to_item.validate(items, compactness).map_err(|error| {
-            ValidationError::Table { name: "k2_to_table", error }
+            ValidationError::Table { name: "k2_to_item", error }
         })?;
 
         Ok(())

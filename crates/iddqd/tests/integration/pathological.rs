@@ -1369,7 +1369,7 @@ fn lying_ord_remove_reinsert_iter_mut_no_aliasing() {
 
     // Now insert an item with a comparator which always returns
     // `Ordering::Greater`. The item set will allocate index 0 to the new item
-    // because it uses LRU semantics for the free chain. If the previous index 0
+    // because it uses LIFO semantics for the free chain. If the previous index 0
     // was left behind in the B-tree table, iter_mut would hand out two mutable
     // aliases to the item we just inserted at index 0.
     LyingOrdMode::Constant(Ordering::Greater).set();

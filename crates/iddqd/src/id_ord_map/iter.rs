@@ -50,7 +50,7 @@ impl<T: IdOrdItem> ExactSizeIterator for Iter<'_, T> {
     }
 }
 
-// btree_set::Iter is a FusedIterator, so Iter is as well.
+// iddqd_btree::Iter is a FusedIterator, so Iter is as well.
 impl<T: IdOrdItem> FusedIterator for Iter<'_, T> {}
 
 /// An iterator over the elements of a [`IdOrdMap`] by mutable reference.
