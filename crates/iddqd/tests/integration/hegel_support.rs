@@ -1,4 +1,5 @@
 use hegel::{TestCase, generators as gs};
+use iddqd::internal::ValidateCompact;
 use iddqd_test_utils::{naive_map::NaiveMap, test_item::TestItem};
 use std::{
     cmp::Ordering,
@@ -391,5 +392,26 @@ where
             .expect("an item yielded by a mutable range is in the naive map")
             .value
             .push('+');
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CompactnessChange {
+    /// The operation makes the map non-compact.
+    NoLongerCompact,
+    /// The operation makes the map compact.
+    BecomesCompact,
+    /// The operation doesn't change compactness.
+    NoChange,
+}
+
+impl CompactnessChange {
+    /// Applies this compactness change to the given compactness state.
+    pub(crate) fn apply(self, compactness: ValidateCompact) -> ValidateCompact {
+        match self {
+            CompactnessChange::NoLongerCompact => ValidateCompact::NonCompact,
+            CompactnessChange::BecomesCompact => ValidateCompact::Compact,
+            CompactnessChange::NoChange => compactness,
+        }
     }
 }

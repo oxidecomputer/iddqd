@@ -1,6 +1,6 @@
 use crate::hegel_support::{
-    draw_fill_batch, draw_lookup_key1, draw_lookup_key2, draw_lookup_key3,
-    draw_lookup_keys123, draw_shuffle, test_item,
+    CompactnessChange, draw_fill_batch, draw_lookup_key1, draw_lookup_key2,
+    draw_lookup_key3, draw_lookup_keys123, draw_shuffle, test_item,
 };
 use hegel::{TestCase, generators as gs};
 use iddqd::{
@@ -252,32 +252,6 @@ fn test_insert_overwrite() {
     assert_eq!(map.insert_overwrite(v2.clone()), vec![v1]);
 
     map.validate(ValidateCompact::NonCompact).expect("validation failed");
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CompactnessChange {
-    /// The operation makes the map non-compact.
-    NoLongerCompact,
-    /// The operation makes the map compact.
-    BecomesCompact,
-    /// The operation doesn't change compactness.
-    NoChange,
-}
-
-impl CompactnessChange {
-    /// Applies this compactness change to the given compactness state.
-    fn apply(self, compactness: ValidateCompact) -> ValidateCompact {
-        match (compactness, self) {
-            (ValidateCompact::Compact, CompactnessChange::NoLongerCompact) => {
-                ValidateCompact::NonCompact
-            }
-            (
-                ValidateCompact::NonCompact,
-                CompactnessChange::BecomesCompact,
-            ) => ValidateCompact::Compact,
-            _ => compactness,
-        }
-    }
 }
 
 struct TriHashMapMachine {

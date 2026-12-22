@@ -1,6 +1,7 @@
 use crate::hegel_support::{
-    DrawnRange, draw_directions, draw_fill_batch, draw_lookup_key1,
-    draw_shuffle, test_item, walk_range, write_through_yielded,
+    CompactnessChange, DrawnRange, draw_directions, draw_fill_batch,
+    draw_lookup_key1, draw_shuffle, test_item, walk_range,
+    write_through_yielded,
 };
 use hegel::{TestCase, generators as gs};
 use iddqd::{
@@ -254,32 +255,6 @@ fn test_ref_mut_aliasing() {
     for i in 0..16_u8 {
         let item = map.get(&TestKey1::new(&i)).unwrap();
         assert_eq!(item.value, format!("written-{}", i as usize));
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CompactnessChange {
-    /// The operation makes the map non-compact.
-    NoLongerCompact,
-    /// The operation makes the map compact.
-    BecomesCompact,
-    /// The operation doesn't change compactness.
-    NoChange,
-}
-
-impl CompactnessChange {
-    /// Applies this compactness change to the given compactness state.
-    fn apply(self, compactness: ValidateCompact) -> ValidateCompact {
-        match (compactness, self) {
-            (ValidateCompact::Compact, CompactnessChange::NoLongerCompact) => {
-                ValidateCompact::NonCompact
-            }
-            (
-                ValidateCompact::NonCompact,
-                CompactnessChange::BecomesCompact,
-            ) => ValidateCompact::Compact,
-            _ => compactness,
-        }
     }
 }
 
