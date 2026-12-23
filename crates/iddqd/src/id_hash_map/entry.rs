@@ -35,12 +35,31 @@ impl<'a, T: IdHashItem, S: Clone + BuildHasher, A: Allocator>
     Entry<'a, T, S, A>
 {
     /// Ensures a value is in the entry by inserting the default if empty, and
+    /// returns a shared reference to the value in the entry.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the entry is vacant, and the value's key isn't the key passed
+    /// into [`IdHashMap::entry`]. This is detected in two different ways: by
+    /// hashing the keys, and (if the hashes match) seeing if the key is already
+    /// present in the map.
+    #[inline]
+    pub fn or_insert_ref(self, default: T) -> &'a T {
+        match self {
+            Entry::Occupied(entry) => entry.into_ref(),
+            Entry::Vacant(entry) => entry.insert_ref(default),
+        }
+    }
+
+    /// Ensures a value is in the entry by inserting the default if empty, and
     /// returns a mutable reference to the value in the entry.
     ///
     /// # Panics
     ///
-    /// Panics if the key hashes to a different value than the one passed
-    /// into [`IdHashMap::entry`].
+    /// Panics if the entry is vacant, and the value's key isn't the key passed
+    /// into [`IdHashMap::entry`]. This is detected in two different ways: by
+    /// hashing the keys, and (if the hashes match) seeing if the key is already
+    /// present in the map.
     #[inline]
     pub fn or_insert(self, default: T) -> RefMut<'a, T, S> {
         match self {
@@ -50,13 +69,33 @@ impl<'a, T: IdHashItem, S: Clone + BuildHasher, A: Allocator>
     }
 
     /// Ensures a value is in the entry by inserting the result of the default
+    /// function if empty, and returns a shared reference to the value in the
+    /// entry.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the entry is vacant, and the value's key isn't the key passed
+    /// into [`IdHashMap::entry`]. This is detected in two different ways: by
+    /// hashing the keys, and (if the hashes match) seeing if the key is already
+    /// present in the map.
+    #[inline]
+    pub fn or_insert_with_ref<F: FnOnce() -> T>(self, default: F) -> &'a T {
+        match self {
+            Entry::Occupied(entry) => entry.into_ref(),
+            Entry::Vacant(entry) => entry.insert_ref(default()),
+        }
+    }
+
+    /// Ensures a value is in the entry by inserting the result of the default
     /// function if empty, and returns a mutable reference to the value in the
     /// entry.
     ///
     /// # Panics
     ///
-    /// Panics if the key hashes to a different value than the one passed
-    /// into [`IdHashMap::entry`].
+    /// Panics if the entry is vacant, and the value's key isn't the key passed
+    /// into [`IdHashMap::entry`]. This is detected in two different ways: by
+    /// hashing the keys, and (if the hashes match) seeing if the key is already
+    /// present in the map.
     #[inline]
     pub fn or_insert_with<F: FnOnce() -> T>(
         self,
@@ -113,8 +152,35 @@ impl<'a, T: IdHashItem, S: Clone + BuildHasher, A: Allocator>
         VacantEntry { map, hash }
     }
 
+    /// Sets the entry to a new value, returning a shared reference to the
+    /// value.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the entry is vacant, and the value's key isn't the key passed
+    /// into [`IdHashMap::entry`]. This is detected in two different ways: by
+    /// hashing the keys, and (if the hashes match) seeing if the key is already
+    /// present in the map.
+    pub fn insert_ref(self, value: T) -> &'a T {
+        let map = self.map;
+        if !self.hash.is_same_hash(&map.tables.state, value.key()) {
+            panic!("key hashes do not match");
+        }
+        let Ok(index) = map.insert_unique_impl(value) else {
+            panic!("key already present in map");
+        };
+        &map.items[index]
+    }
+
     /// Sets the entry to a new value, returning a mutable reference to the
     /// value.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the entry is vacant, and the value's key isn't the key passed
+    /// into [`IdHashMap::entry`]. This is detected in two different ways: by
+    /// hashing the keys, and (if the hashes match) seeing if the key is already
+    /// present in the map.
     pub fn insert(self, value: T) -> RefMut<'a, T, S> {
         let map = self.map;
         let state = &map.tables.state;
@@ -148,6 +214,13 @@ impl<'a, T: IdHashItem, S: Clone + BuildHasher, A: Allocator>
     }
 
     /// Sets the value of the entry, and returns an `OccupiedEntry`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the entry is vacant, and the value's key isn't the key passed
+    /// into [`IdHashMap::entry`]. This is detected in two different ways: by
+    /// hashing the keys, and (if the hashes match) seeing if the key is already
+    /// present in the map.
     #[inline]
     pub fn insert_entry(self, value: T) -> OccupiedEntry<'a, T, S, A> {
         let state = &self.map.tables.state;
