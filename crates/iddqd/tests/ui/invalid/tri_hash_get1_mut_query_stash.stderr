@@ -11,5 +11,7 @@ error[E0308]: mismatched types
 note: method defined here
   --> src/tri_hash_map/imp.rs
    |
+   | impl<T: TriHashItem, S: Clone + BuildHasher, A: Allocator> TriHashMap<T, S, A> {
+...
    |     pub fn get1_mut(&mut self, key1: T::K1<'_>) -> Option<RefMut<'_, T, S>> {
    |            ^^^^^^^^
