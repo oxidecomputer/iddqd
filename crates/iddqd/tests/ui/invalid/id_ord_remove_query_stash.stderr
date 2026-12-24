@@ -11,5 +11,7 @@ error[E0308]: mismatched types
 note: method defined here
   --> src/id_ord_map/imp.rs
    |
+   | impl<T: IdOrdItem> IdOrdMap<T> {
+...
    |     pub fn remove(&mut self, key: T::Key<'_>) -> Option<T> {
    |            ^^^^^^

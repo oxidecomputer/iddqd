@@ -11,5 +11,7 @@ error[E0308]: mismatched types
 note: method defined here
   --> src/id_hash_map/imp.rs
    |
+   | impl<T: IdHashItem, S: Clone + BuildHasher, A: Allocator> IdHashMap<T, S, A> {
+...
    |     pub fn get_mut(&mut self, key: T::Key<'_>) -> Option<RefMut<'_, T, S>> {
    |            ^^^^^^^

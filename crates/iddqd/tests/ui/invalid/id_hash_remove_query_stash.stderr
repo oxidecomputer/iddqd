@@ -11,5 +11,7 @@ error[E0308]: mismatched types
 note: method defined here
   --> src/id_hash_map/imp.rs
    |
+   | impl<T: IdHashItem, S: Clone + BuildHasher, A: Allocator> IdHashMap<T, S, A> {
+...
    |     pub fn remove(&mut self, key: T::Key<'_>) -> Option<T> {
    |            ^^^^^^
