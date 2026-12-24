@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
-    BTree, Entry, Range, RangeMut,
+    BTree, Entry, OccupiedEntries, OccupiedEntriesError, Range, RangeMut,
+    btree::remove::REMOVE_KVS_LIMIT,
     testing::crash_test::{CrashTestDummy, Panic},
 };
 use hegel::{TestCase, generators as gs};
@@ -43,6 +44,24 @@ fn check<T: Ord + Debug>(tree: &BTree<T>) {
             pair[1],
         );
     }
+}
+
+fn naive_occupied_entries<const N: usize>(
+    values: &[u32; N],
+    naive: &NaiveSet<u32>,
+) -> Result<[u32; N], OccupiedEntriesError> {
+    if let Some(search) = values.iter().position(|value| !naive.contains(value))
+    {
+        return Err(OccupiedEntriesError::NotFound { search });
+    }
+    for second in 0..N {
+        if let Some(first) =
+            values[..second].iter().position(|value| *value == values[second])
+        {
+            return Err(OccupiedEntriesError::Overlapping { first, second });
+        }
+    }
+    Ok(*values)
 }
 
 // Tests our value of MIN_INSERTS_HEIGHT_2. Failure may mean you just need to
@@ -202,6 +221,14 @@ const _: () = {
 const _: () = {
     const fn assert_unwind_safe<T: UnwindSafe>() {}
     assert_unwind_safe::<BTree<Cell<u32>>>();
+};
+
+// Checks that `OccupiedEntries` is `Send` and `Sync` when its elements are.
+const _: () = {
+    const fn assert_send<T: Send>() {}
+    const fn assert_sync<T: Sync>() {}
+    assert_send::<OccupiedEntries<'static, u32, 2>>();
+    assert_sync::<OccupiedEntries<'static, u32, 2>>();
 };
 
 // Tests (under Miri) that there are no overlapping mutable references (or
@@ -570,6 +597,25 @@ fn range_mut_debug_with_outstanding_refs() {
     assert_eq!(*back, MIDDLE_THIRD.end - 1 + 2000);
 }
 
+#[test]
+fn occupied_entries_zero() {
+    let mut tree = BTree::new();
+    for value in 0..3 {
+        insert(&mut tree, value);
+    }
+    let removed = tree
+        .occupied_entries::<0, _>(|_, _| unreachable!())
+        .map(|e| e.remove());
+    assert_eq!(removed, Ok([]));
+    assert_eq!(tree.len(), 3);
+
+    let mut empty: BTree<usize> = BTree::new();
+    let removed = empty
+        .occupied_entries::<0, _>(|_, _| unreachable!())
+        .map(|e| e.remove());
+    assert_eq!(removed, Ok([]));
+}
+
 const MAX_VALUE: u32 = 300;
 
 fn draw_random_value(tc: &TestCase) -> u32 {
@@ -637,9 +683,61 @@ fn draw_fill_batch(tc: &TestCase) -> Vec<u32> {
     }
 }
 
+/// Draws `N` values to look up simultaneously.
+///
+/// The distribution is such that:
+///
+/// * We often return neighboring values, which tend to be
+///   e.g. an internal element and the leaf elements around it,
+///   or elements of the same leaf.
+/// * There are sometimes duplicate values to test that code path.
+fn draw_lookup_values<const N: usize>(
+    tc: &TestCase,
+    naive: &NaiveSet<u32>,
+) -> [u32; N] {
+    let mut values = [0; N];
+    for i in 0..N {
+        let related = match i.checked_sub(1) {
+            Some(previous) if tc.draw(gs::booleans()) => {
+                let previous = values[previous];
+                match tc.draw(gs::integers::<u8>().max_value(2)) {
+                    0 => naive.range(..previous).next_back().copied(),
+                    1 => naive.range(previous + 1..).next().copied(),
+                    _ => Some(previous),
+                }
+            }
+            Some(_) | None => None,
+        };
+        values[i] = match related {
+            Some(value) => value,
+            None => draw_lookup_value(tc, naive),
+        };
+    }
+    values
+}
+
 struct BTreeMachine {
     tree: BTree<u32>,
     naive: NaiveSet<u32>,
+}
+
+impl BTreeMachine {
+    fn occupied_entries<const N: usize>(&mut self, tc: &TestCase) {
+        let values = draw_lookup_values::<N>(tc, &self.naive);
+        let naive_res = naive_occupied_entries(&values, &self.naive);
+        if naive_res.is_ok() {
+            for value in &values {
+                self.naive.remove(value);
+            }
+        }
+        let tree_res = self
+            .tree
+            .occupied_entries(|i, stored| stored.cmp(&values[i]))
+            .map(|entries| entries.remove());
+
+        assert_eq!(tree_res, naive_res);
+        check(&self.tree);
+    }
 }
 
 #[hegel::state_machine]
@@ -774,6 +872,26 @@ impl BTreeMachine {
         let naive_res = self.naive.last();
 
         assert_eq!(tree_res, naive_res);
+    }
+
+    #[rule]
+    fn occupied_entries_1(&mut self, tc: TestCase) {
+        self.occupied_entries::<1>(&tc);
+    }
+
+    #[rule]
+    fn occupied_entries_2(&mut self, tc: TestCase) {
+        self.occupied_entries::<2>(&tc);
+    }
+
+    #[rule]
+    fn occupied_entries_3(&mut self, tc: TestCase) {
+        self.occupied_entries::<3>(&tc);
+    }
+
+    #[rule]
+    fn occupied_entries_max(&mut self, tc: TestCase) {
+        self.occupied_entries::<{ REMOVE_KVS_LIMIT }>(&tc);
     }
 
     #[rule]
@@ -1074,6 +1192,25 @@ mod proptest_panic_safety {
     }
 
     impl PanicMachine {
+        fn occupied_entries<const N: usize>(&mut self, tc: &TestCase) {
+            let naive: NaiveSet<u32> = self.tree.iter().copied().collect();
+            let values = draw_lookup_values::<N>(tc, &naive);
+            self.armed_op(
+                tc,
+                "occupied_entries",
+                PanicSafety::Atomic,
+                |tree| {
+                    let entries = tree.occupied_entries::<N, _>(|i, stored| {
+                        observe_panicky_call("cmp");
+                        stored.cmp(&values[i])
+                    });
+                    if let Ok(entries) = entries {
+                        entries.remove();
+                    }
+                },
+            );
+        }
+
         fn armed_op<F: FnOnce(&mut BTree<u32>)>(
             &mut self,
             tc: &TestCase,
@@ -1126,6 +1263,21 @@ mod proptest_panic_safety {
                     entry.remove();
                 }
             });
+        }
+
+        #[rule]
+        fn occupied_entries_2(&mut self, tc: TestCase) {
+            self.occupied_entries::<2>(&tc);
+        }
+
+        #[rule]
+        fn occupied_entries_3(&mut self, tc: TestCase) {
+            self.occupied_entries::<3>(&tc);
+        }
+
+        #[rule]
+        fn occupied_entries_max(&mut self, tc: TestCase) {
+            self.occupied_entries::<{ REMOVE_KVS_LIMIT }>(&tc);
         }
 
         #[rule]

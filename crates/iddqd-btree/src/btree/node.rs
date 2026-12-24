@@ -264,6 +264,25 @@ unsafe impl<K: Send, V: Send, Type> Send
     for NodeRef<marker::Dying, K, V, Type>
 {
 }
+// SAFETY: A dormant node reference is a `Mut` one with its lifetime erased.
+//
+// * It can't reach the tree's keys or values until woken by one of the unsafe
+//   `awaken*` methods.
+// * For each of those methods, the caller is expected to show that it has the
+//   access it is asking for.
+// * A few safe methods, such as `len` and `ascend`, work on a dormant reference.
+//   They only read the node's length and links, not its keys or values.
+//
+// So sending a dormant reference to another thread doesn't open up any more
+// unsafe surface than sending the `Mut` reference would, and `Mut` is `Send`
+// under these same bounds (we assume this is correct as inherited from std).
+//
+// (std doesn't have this impl because it never stores a dormant reference in a
+// public type -- but we do, in `OccupiedEntries`.)
+unsafe impl<K: Send, V: Send, Type> Send
+    for NodeRef<marker::DormantMut, K, V, Type>
+{
+}
 
 impl<K, V> NodeRef<marker::Owned, K, V, marker::Leaf> {
     pub(super) fn new_leaf<A: AllocatorClone>(alloc: A) -> Self {
@@ -441,6 +460,20 @@ impl<BorrowType, K, V, Type> NodeRef<BorrowType, K, V, Type> {
     }
 }
 
+impl<BorrowType, K, V, Type> NodeRef<BorrowType, K, V, Type> {
+    /// Returns true if these two nodes are the same.
+    ///
+    /// This is similar to the `Eq` implementation but works for handles of a
+    /// different borrow and node type as well. In particular, it lets us
+    /// compare dormant handles with live ones.
+    pub(super) fn is_same_node<OtherBorrowType, OtherType>(
+        &self,
+        other: &NodeRef<OtherBorrowType, K, V, OtherType>,
+    ) -> bool {
+        self.node == other.node
+    }
+}
+
 impl<'a, K: 'a, V: 'a, Type> NodeRef<marker::Immut<'a>, K, V, Type> {
     /// Exposes the leaf portion of any leaf or internal node in an immutable tree.
     fn into_leaf(self) -> &'a LeafNode<K, V> {
@@ -561,11 +594,61 @@ impl<K, V, Type> NodeRef<marker::DormantMut, K, V, Type> {
     ///
     /// # Safety
     ///
-    /// The reborrow must have ended, i.e., the reference returned by `new` and
-    /// all pointers and references derived from it, must not be used anymore.
+    /// 1. The reborrow must have ended, i.e., the reference returned by `new`
+    ///    and all pointers and references derived from it, must not be used
+    ///    anymore.
+    /// 2. The caller must have unique access to the tree for `'a`.
     pub(super) unsafe fn awaken<'a>(
         self,
     ) -> NodeRef<marker::Mut<'a>, K, V, Type> {
+        NodeRef { height: self.height, node: self.node, _marker: PhantomData }
+    }
+
+    /// Wakes a copy of this node reference as a shared borrow of the tree that
+    /// `root` owns.
+    ///
+    /// The returned reference borrows `root`, so the borrow checker prevents an
+    /// overlapping `Mut` reference woken with [`Self::awaken_mut_in`], and also
+    /// ensures that this reference doesn't outlive `root`. (This only catches
+    /// mistakes across references woken through `root`. The borrow checker
+    /// can't catch mistakes across references into the tree obtained some other
+    /// way. This is why point 3 in the "Safety" section below is needed.)
+    ///
+    /// # Safety
+    ///
+    /// 1. `self` must point to a node of the tree that `root` owns.
+    /// 2. The node must still be allocated.
+    /// 3. While the returned reference, or anything derived from it, is in
+    ///    use, the tree must not be modified through any reference obtained
+    ///    some other way, such as with `awaken` or from the search that
+    ///    produced this dormant reference. Other shared access is fine.
+    pub(super) unsafe fn awaken_in<'r>(
+        &self,
+        _root: &'r Root<K, V>,
+    ) -> NodeRef<marker::Immut<'r>, K, V, Type> {
+        NodeRef { height: self.height, node: self.node, _marker: PhantomData }
+    }
+
+    /// Like [`Self::awaken_in`], but wakes a unique borrow.
+    ///
+    /// The returned reference borrows `root` mutably, so the borrow checker
+    /// prevents any overlapping references, and also ensures that this
+    /// reference doesn't outlive root. (This only catches mistakes across
+    /// references woken through `root`. The borrow checker can't catch mistakes
+    /// across references into the tree obtained some other way. This is why
+    /// point 3 in the "Safety" section below is needed.)
+    ///
+    /// # Safety
+    ///
+    /// 1. `self` must point to a node of the tree that `root` owns.
+    /// 2. The node must still be allocated.
+    /// 3. While the returned reference, or anything derived from it, is in
+    ///    use, no reference into the tree obtained some other way may be used
+    ///    at all.
+    pub(super) unsafe fn awaken_mut_in<'r>(
+        &self,
+        _root: &'r mut Root<K, V>,
+    ) -> NodeRef<marker::Mut<'r>, K, V, Type> {
         NodeRef { height: self.height, node: self.node, _marker: PhantomData }
     }
 }
@@ -615,6 +698,28 @@ impl<'a, K: 'a, V: 'a, Type> NodeRef<marker::Mut<'a>, K, V, Type> {
         // for the lifetime of the borrow.
         unsafe {
             self.as_leaf_mut().vals.as_mut_slice().get_unchecked_mut(index)
+        }
+    }
+
+    /// Swaps two kv pairs of this node.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `a` or `b` is greater than or equal to `self.len()`.
+    pub(super) fn swap_kvs(&mut self, a: usize, b: usize) {
+        let len = self.len();
+        // SAFETY:
+        //
+        // * A node's length is at most `CAPACITY`, so `..len` is in bounds.
+        // * The slices only contain the first `len` keys and values, which
+        //   are initialized. `slice::swap` would panic if either `a` or `b`
+        //   is greater than or equal to `len`, so the swaps can't move an
+        //   uninitialized key or value into the first `len` slots. (If it
+        //   could, later code would treat uninitialized memory as initialized.)
+        // * Each slice borrow ends before the next one starts.
+        unsafe {
+            self.key_area_mut(..len).swap(a, b);
+            self.val_area_mut(..len).swap(a, b);
         }
     }
 }
@@ -978,6 +1083,30 @@ impl<BorrowType, K, V, NodeType>
         // ignore-tidy-undocumented-unsafe
         unsafe { Handle::new_edge(self.node, self.idx + 1) }
     }
+
+    /// Returns true if `self` and `other` point to the same node position in
+    /// the same node.
+    ///
+    /// This is similar to the `Eq` implementation but works for handles of a
+    /// different borrow and node type as well. In particular, it lets us
+    /// compare dormant handles with live ones.
+    pub(super) fn is_same_kv<OtherBorrowType, OtherNodeType>(
+        &self,
+        other: &Handle<
+            NodeRef<OtherBorrowType, K, V, OtherNodeType>,
+            marker::KV,
+        >,
+    ) -> bool {
+        self.node.is_same_node(&other.node) && self.idx == other.idx
+    }
+
+    /// Returns true if this handle points into `node`.
+    pub(super) fn is_in_node<OtherBorrowType, OtherNodeType>(
+        &self,
+        node: &NodeRef<OtherBorrowType, K, V, OtherNodeType>,
+    ) -> bool {
+        self.node.is_same_node(node)
+    }
 }
 
 impl<BorrowType, K, V, NodeType, HandleType> PartialEq
@@ -1072,6 +1201,35 @@ impl<'a, K, V, NodeType, HandleType>
     }
 }
 
+impl<'a, K, V>
+    Handle<NodeRef<marker::Immut<'a>, K, V, marker::LeafOrInternal>, marker::KV>
+{
+    /// Returns a dormant copy of this handle.
+    ///
+    /// The handle was found through a shared borrow, but the dormant copy can
+    /// be woken as `Mut` and used to change the tree. That's fine because
+    /// waking it with `awaken_mut_in` needs `&mut` access to the tree's root.
+    ///
+    /// The code to remove several elements at the same time uses this to
+    /// remember elements that `nearest_kept` finds.
+    pub(super) fn into_dormant_mut(
+        self,
+    ) -> Handle<
+        NodeRef<marker::DormantMut, K, V, marker::LeafOrInternal>,
+        marker::KV,
+    > {
+        Handle {
+            node: NodeRef {
+                height: self.node.height,
+                node: self.node.node,
+                _marker: PhantomData,
+            },
+            idx: self.idx,
+            _marker: PhantomData,
+        }
+    }
+}
+
 impl<K, V, NodeType, HandleType>
     Handle<NodeRef<marker::DormantMut, K, V, NodeType>, HandleType>
 {
@@ -1079,8 +1237,10 @@ impl<K, V, NodeType, HandleType>
     ///
     /// # Safety
     ///
-    /// The reborrow must have ended, i.e., the reference returned by `new` and
-    /// all pointers and references derived from it, must not be used anymore.
+    /// 1. The reborrow must have ended, i.e., the reference returned by `new`
+    ///    and all pointers and references derived from it, must not be used
+    ///    anymore.
+    /// 2. The caller must have unique access to the tree for `'a`.
     pub(super) unsafe fn awaken<'a>(
         self,
     ) -> Handle<NodeRef<marker::Mut<'a>, K, V, NodeType>, HandleType> {
@@ -1089,6 +1249,160 @@ impl<K, V, NodeType, HandleType>
             node: unsafe { self.node.awaken() },
             idx: self.idx,
             _marker: PhantomData,
+        }
+    }
+
+    /// Like [`NodeRef::awaken_in`], for a handle.
+    ///
+    /// # Safety
+    ///
+    /// 1-3. Obligations 1-3 documented at [`NodeRef::awaken_in`], imported by
+    ///      reference.
+    ///   4. The handle's index must be in bounds for its node.
+    pub(super) unsafe fn awaken_in<'r>(
+        &self,
+        root: &'r Root<K, V>,
+    ) -> Handle<NodeRef<marker::Immut<'r>, K, V, NodeType>, HandleType> {
+        Handle {
+            // SAFETY: The caller guarantees obligations 1-3.
+            node: unsafe { self.node.awaken_in(root) },
+            idx: self.idx,
+            _marker: PhantomData,
+        }
+    }
+
+    /// Like [`NodeRef::awaken_mut_in`], for a handle.
+    ///
+    /// # Safety
+    ///
+    /// 1-3. Obligations 1-3 documented at [`NodeRef::awaken_mut_in`], imported by
+    ///      reference.
+    ///   4. The handle's index must be in bounds for its node.
+    pub(super) unsafe fn awaken_mut_in<'r>(
+        &self,
+        root: &'r mut Root<K, V>,
+    ) -> Handle<NodeRef<marker::Mut<'r>, K, V, NodeType>, HandleType> {
+        Handle {
+            // SAFETY: The caller guarantees obligations 1-3.
+            node: unsafe { self.node.awaken_mut_in(root) },
+            idx: self.idx,
+            _marker: PhantomData,
+        }
+    }
+
+    /// A more dangerous form of [`NodeRef::awaken_mut_in`] that doesn't tie the
+    /// returned lifetime to a root borrow.
+    ///
+    /// This is a private helper that's only used in [`Handle::swap_kvs_in`].
+    /// Be extremely careful with this!
+    ///
+    /// # Safety
+    ///
+    /// 1. `self` must point to a node of a tree that the caller borrows
+    ///    uniquely for `'a`.
+    /// 2. `'a` is unbounded, so the caller must tie it to that unique borrow.
+    /// 3. The node must still be allocated.
+    /// 4. The handle's index must be in bounds for its node.
+    /// 5. While the returned handle, or anything derived from it, is in use,
+    ///    no reference into the tree obtained some other way may be used at
+    ///    all. That includes the caller's unique borrow. The one exception is
+    ///    another handle woken with this method, which may be in use at the
+    ///    same time if point 6 holds.
+    /// 6. Any two handles woken with this method that are in use at the same
+    ///    time must point to different nodes, and each one must only be used
+    ///    to access its own node. For example, neither may be used to `ascend`
+    ///    or `descend`, or to merge with or steal from a sibling, because
+    ///    those read or write other nodes.
+    ///
+    /// Point 6 is what keeps two handles' `&mut` references from overlapping.
+    /// Each node is its own heap allocation, so references into different
+    /// nodes can't overlap.
+    ///
+    /// Ideally, any callers exposed outside this module would tie the returned
+    /// lifetime to a mutable borrow of the root. See [`Handle::swap_kvs_in`]
+    /// for an example.
+    unsafe fn awaken_mut_unbounded<'a>(
+        &self,
+    ) -> Handle<NodeRef<marker::Mut<'a>, K, V, NodeType>, HandleType> {
+        Handle {
+            node: NodeRef {
+                height: self.node.height,
+                node: self.node.node,
+                _marker: PhantomData,
+            },
+            idx: self.idx,
+            _marker: PhantomData,
+        }
+    }
+}
+
+impl<K, V>
+    Handle<
+        NodeRef<marker::DormantMut, K, V, marker::LeafOrInternal>,
+        marker::KV,
+    >
+{
+    /// Swaps the key-value pairs that this handle and `other` point to.
+    ///
+    /// `self` and `other` may point to the same key-value pair, in which case
+    /// there are no changes to the tree.
+    ///
+    /// Two `Mut` handles into the same tree can't be used at the same time,
+    /// because each one acts like a `&mut` to the whole tree. So this checks
+    /// whether the handles point into the same node, and either swaps within
+    /// that one node, or swaps through a reference to each key-value pair.
+    ///
+    /// # Safety
+    ///
+    /// 1. `self` and `other` must both point to nodes of the tree that `root`
+    ///    owns.
+    /// 2. Both nodes must still be allocated.
+    /// 3. Both handles' indexes must be in bounds for their nodes.
+    /// 4. During this call, no reference into the tree obtained some other
+    ///    way may be used at all.
+    pub(super) unsafe fn swap_kvs_in(
+        &self,
+        other: &Self,
+        root: &mut Root<K, V>,
+    ) {
+        // Two `Mut` handles into the same tree can't be used at the same time,
+        // because each one acts like a `&mut` to the whole tree. So:
+        //
+        // * If both handles are in the same node, only that node is woken, and
+        //   the swap happens within it.
+        // * Otherwise, each handle is woken separately, and only reaches its
+        //   own node.
+        if self.node.is_same_node(&other.node) {
+            // SAFETY: `awaken_mut_in`'s obligations, for `self`:
+            //
+            // 1-4. The caller guarantees these for `self`.
+            let mut node = unsafe { self.awaken_mut_in(root) }.into_node();
+            node.swap_kvs(self.idx, other.idx);
+        } else {
+            // SAFETY: Going through `awaken_mut_unbounded`'s obligations, for
+            // `self`:
+            //
+            // 1. The caller guarantees that `self` points to a node of the
+            //    tree that `root` owns. `root` is borrowed mutably for this
+            //    whole call, so that tree is borrowed uniquely.
+            // 2. The references created below are last used by the `mem::swap`
+            //    calls, so they don't outlive the borrow of `root`.
+            // 3. The caller guarantees that the node is still allocated.
+            // 4. The caller guarantees that the index is in bounds.
+            // 5. The caller guarantees that no other reference into the tree
+            //    is used during this call, and this branch doesn't use `root`.
+            //    The one reference that is in use at the same time is the
+            //    handle woken from `other`, which point 6 allows.
+            // 6. This branch only runs when the two handles are in different
+            //    nodes, and each one is only used through `into_kv_mut`, which
+            //    only accesses its own node.
+            let (a_key, a_val) =
+                unsafe { self.awaken_mut_unbounded() }.into_kv_mut();
+            // SAFETY: As above, for `other`.
+            let (b_key, b_val) =
+                unsafe { other.awaken_mut_unbounded() }.into_kv_mut();
+            mem::swap(a_key, b_key);
+            mem::swap(a_val, b_val);
         }
     }
 }
@@ -1448,6 +1762,21 @@ impl<'a, K: 'a, V: 'a, NodeType>
         }
     }
 
+    /// Like [`Self::kv_mut`], but consumes `self` and returns references that
+    /// last for `'a`.
+    pub(super) fn into_kv_mut(self) -> (&'a mut K, &'a mut V) {
+        debug_assert!(self.idx < self.node.len());
+        let leaf = self.node.into_leaf_mut();
+        // SAFETY: A KV handle's index is less than the node's length, so the
+        // key and value at that index are initialized. The two references are
+        // to different fields of `leaf`.
+        unsafe {
+            let key = leaf.keys.get_unchecked_mut(self.idx).assume_init_mut();
+            let val = leaf.vals.get_unchecked_mut(self.idx).assume_init_mut();
+            (key, val)
+        }
+    }
+
     /// Replaces the key and value that the KV handle refers to.
     pub(super) fn replace_kv(&mut self, k: K, v: V) -> (K, V) {
         let (key, val) = self.kv_mut();
@@ -1661,6 +1990,18 @@ impl<'a, K, V> NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal> {
 }
 
 impl<'a, K, V> BalancingContext<'a, K, V> {
+    /// Returns whether `node` is the right child in this context.
+    ///
+    /// The code to remove several elements uses this in pass 3 to tell whether
+    /// a merge is about to free a leaf that `leaves_to_check` might still have
+    /// a reference to.
+    pub(super) fn is_right_child<OtherBorrowType, OtherType>(
+        &self,
+        node: &NodeRef<OtherBorrowType, K, V, OtherType>,
+    ) -> bool {
+        self.right_child.is_same_node(node)
+    }
+
     pub(super) fn left_child_len(&self) -> usize {
         self.left_child.len()
     }

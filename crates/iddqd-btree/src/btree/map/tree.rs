@@ -400,6 +400,96 @@ impl<T> BTree<T> {
         }
     }
 
+    /// Finds `N` different elements in the tree.
+    ///
+    /// This is intended for two-phase bulk removal of several elements from the
+    /// tree. All comparisons are performed in this initial phase, and removal
+    /// afterwards is a purely structural operation.
+    ///
+    /// `cmp` is called with the number of the element being searched for, from
+    /// 0 to `N - 1`, and a stored element. The expected semantics are the same
+    /// as [`find`](Self::find).
+    ///
+    /// If all searches were successful and distinct, returns `Ok` with the
+    /// found elements. Otherwise, returns `Err`:
+    ///
+    /// * [`OccupiedEntriesError::NotFound`] if a particular search was unable to
+    ///   find an element.
+    /// * [`OccupiedEntriesError::Overlapping`] if two searches found the same
+    ///   element.
+    ///
+    /// With the current algorithm, `N` must be 6 or below. Above that, a
+    /// compile error is produced.
+    ///
+    /// # Examples
+    ///
+    /// Two-phase search and removal:
+    ///
+    /// ```
+    /// use iddqd_btree::{BTree, Entry};
+    ///
+    /// struct Person {
+    ///     name: &'static str,
+    ///     email: &'static str,
+    /// }
+    ///
+    /// let people = [
+    ///     Person { name: "Ada", email: "ada@example.com" },
+    ///     Person { name: "Grace", email: "grace@example.com" },
+    ///     Person { name: "Edsger", email: "edsger@example.com" },
+    /// ];
+    ///
+    /// let mut by_name: BTree<usize> = BTree::new();
+    /// let mut by_email: BTree<usize> = BTree::new();
+    /// for index in 0..people.len() {
+    ///     let name = people[index].name;
+    ///     if let Entry::Vacant(entry) =
+    ///         by_name.entry(|&stored| people[stored].name.cmp(name))
+    ///     {
+    ///         entry.insert(index);
+    ///     }
+    ///     let email = people[index].email;
+    ///     if let Entry::Vacant(entry) =
+    ///         by_email.entry(|&stored| people[stored].email.cmp(email))
+    ///     {
+    ///         entry.insert(index);
+    ///     }
+    /// }
+    /// assert_eq!(by_name.iter().collect::<Vec<_>>(), [&0, &2, &1]);
+    /// assert_eq!(by_email.iter().collect::<Vec<_>>(), [&0, &2, &1]);
+    ///
+    /// let remove = [0, 2];
+    /// // Phase 1: bulk search and preparation.
+    /// let name_entries = by_name
+    ///     .occupied_entries::<2, _>(|i, &stored| {
+    ///         people[stored].name.cmp(people[remove[i]].name)
+    ///     })
+    ///     .expect("both people are in by_name");
+    /// // We can also do the same preparation in another tree.
+    /// let email_entries = by_email
+    ///     .occupied_entries::<2, _>(|i, &stored| {
+    ///         people[stored].email.cmp(people[remove[i]].email)
+    ///     })
+    ///     .expect("both people are in by_email");
+    ///
+    /// // Phase 2: bulk removal.
+    /// assert_eq!(name_entries.remove(), [0, 2]);
+    /// assert_eq!(email_entries.remove(), [0, 2]);
+    ///
+    /// assert_eq!(by_name.iter().collect::<Vec<_>>(), [&1]);
+    /// assert_eq!(by_email.iter().collect::<Vec<_>>(), [&1]);
+    /// ```
+    pub fn occupied_entries<const N: usize, F>(
+        &mut self,
+        cmp: F,
+    ) -> Result<OccupiedEntries<'_, T, N>, OccupiedEntriesError>
+    where
+        F: FnMut(usize, &T) -> Ordering,
+    {
+        let inner = map_entry::OccupiedEntries::find_by(&mut self.map, cmp)?;
+        Ok(OccupiedEntries { inner })
+    }
+
     /// Returns a reference to the first element in the set, if any.
     /// This element is always the minimum of all elements in the set.
     ///
@@ -668,6 +758,63 @@ impl<T> fmt::Debug for VacantEntry<'_, T> {
         f.write_str("VacantEntry")
     }
 }
+
+/// A view into `N` different elements of a [`BTree`].
+///
+/// Returned by [`BTree::occupied_entries`].
+pub struct OccupiedEntries<'a, T, const N: usize> {
+    inner: map_entry::OccupiedEntries<'a, (), T, N>,
+}
+
+impl<'a, T, const N: usize> OccupiedEntries<'a, T, N> {
+    /// Removes the elements from the tree, returning them in the order they
+    /// were searched for.
+    ///
+    /// This is a purely structural operation that doesn't perform any
+    /// comparisons or drop any elements.
+    pub fn remove(self) -> [T; N] {
+        self.inner.remove_kvs().map(|((), value)| value)
+    }
+}
+
+impl<T, const N: usize> fmt::Debug for OccupiedEntries<'_, T, N> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OccupiedEntries").finish_non_exhaustive()
+    }
+}
+
+/// Error returned by [`BTree::occupied_entries`].
+///
+/// The numbers are positions in the order of the searches, from 0 to `N - 1`,
+/// as passed into `cmp`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OccupiedEntriesError {
+    /// Search number `search` was unable to find an element.
+    NotFound { search: usize },
+    /// Searches `first` and `second` found the same element.
+    ///
+    /// `first` is less than `second`. This usually means the same element was
+    /// searched for twice.
+    Overlapping { first: usize, second: usize },
+}
+
+impl fmt::Display for OccupiedEntriesError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotFound { search } => {
+                write!(f, "search {search} found no element")
+            }
+            Self::Overlapping { first, second } => {
+                write!(
+                    f,
+                    "searches {first} and {second} found the same element"
+                )
+            }
+        }
+    }
+}
+
+impl core::error::Error for OccupiedEntriesError {}
 
 /// An iterator over the items of a `BTree`.
 ///
