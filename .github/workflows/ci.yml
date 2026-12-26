@@ -17,14 +17,14 @@ jobs:
       RUSTFLAGS: -D warnings
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0 # v2.8.0
         with:
           key: partition-${{ matrix.partition }}
       - name: Install just, cargo-hack, and cargo-sync-rdme
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2
         with:
           tool: just,cargo-hack,cargo-sync-rdme
       - name: Lint (clippy)
@@ -35,7 +35,7 @@ jobs:
         run: just rustdoc
       # Pin to a specific nightly for compatibility with cargo-sync-rdme.
       - name: Install nightly toolchain for cargo-sync-rdme
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: nightly-2026-09-30
       - name: Regenerate readmes
@@ -56,15 +56,15 @@ jobs:
       RUSTFLAGS: -D warnings
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ matrix.rust-version }}
       - uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0 # v2.8.0
         with:
           key: partition-${{ matrix.partition }}
-      - uses: taiki-e/install-action@cargo-hack
-      - uses: taiki-e/install-action@just
-      - uses: taiki-e/install-action@nextest
+      - uses: taiki-e/install-action@0124f69007f0371b36b3b3e36b5ca2a058ffc210 # cargo-hack
+      - uses: taiki-e/install-action@eaf2f5d8c222536e2dcd3c9c17a3c4e65f09380b # just
+      - uses: taiki-e/install-action@febdf31cc8903de4e1f34890a65adc79ffb80e40 # nextest
       - name: Build
         run: just powerset --partition ${{ matrix.partition }}/10 build
       - name: Run tests
@@ -86,15 +86,15 @@ jobs:
       RUSTFLAGS: -D warnings
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ matrix.rust-version }}
       - uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0 # v2.8.0
         with:
           key: partition-${{ matrix.partition }}-msrv
-      - uses: taiki-e/install-action@cargo-hack
-      - uses: taiki-e/install-action@just
-      - uses: taiki-e/install-action@nextest
+      - uses: taiki-e/install-action@0124f69007f0371b36b3b3e36b5ca2a058ffc210 # cargo-hack
+      - uses: taiki-e/install-action@eaf2f5d8c222536e2dcd3c9c17a3c4e65f09380b # just
+      - uses: taiki-e/install-action@febdf31cc8903de4e1f34890a65adc79ffb80e40 # nextest
       - name: Build
         run: just powerset --partition ${{ matrix.partition }}/10 build
       # We don't run UI tests on the MSRV since compiler output varies by
@@ -118,11 +118,11 @@ jobs:
       RUSTFLAGS: -D warnings
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ matrix.rust-version }}
       - uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0 # v2.8.0
-      - uses: taiki-e/install-action@cross
+      - uses: taiki-e/install-action@ce14abdb58c41e0e5344dda420d29524fa86d70c # cross
       - name: Check
         run: cross check --target thumbv7em-none-eabi --no-default-features -p iddqd -p iddqd-btree
 
@@ -153,15 +153,15 @@ jobs:
       MIRIFLAGS: ${{ matrix.miri-flags }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: nightly
           components: miri
       - uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0 # v2.8.0
         with:
           key: miri-${{ matrix.aliasing-model }}
-      - uses: taiki-e/install-action@cargo-hack
-      - uses: taiki-e/install-action@nextest
+      - uses: taiki-e/install-action@0124f69007f0371b36b3b3e36b5ca2a058ffc210 # cargo-hack
+      - uses: taiki-e/install-action@febdf31cc8903de4e1f34890a65adc79ffb80e40 # nextest
       # Run tests for all crates containing unsafe code. Currently, that's
       # iddqd and iddqd-btree.
       - name: Run tests
@@ -183,11 +183,11 @@ jobs:
       RUSTFLAGS: -D warnings --cfg iddqd_btree_small_nodes
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0 # v2.8.0
         with:
           key: small-nodes
-      - uses: taiki-e/install-action@nextest
+      - uses: taiki-e/install-action@febdf31cc8903de4e1f34890a65adc79ffb80e40 # nextest
       - name: Run tests
         run: cargo nextest run -p iddqd -p iddqd-btree --all-features
 
@@ -196,12 +196,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0 # v2.8.0
         with:
           key: soteria
-      - uses: taiki-e/install-action@just
-      - uses: taiki-e/install-action@nextest
+      - uses: taiki-e/install-action@eaf2f5d8c222536e2dcd3c9c17a3c4e65f09380b # just
+      - uses: taiki-e/install-action@febdf31cc8903de4e1f34890a65adc79ffb80e40 # nextest
       - name: Cache Soteria toolchain
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
