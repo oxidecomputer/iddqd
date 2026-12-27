@@ -5,7 +5,7 @@ use crate::support::{
     btree_table,
     item_set::{ConsumingItemSet, ItemSet, ItemSlotsPtr},
 };
-use core::iter::FusedIterator;
+use core::{fmt, iter::FusedIterator};
 
 /// An iterator over the elements of an [`IdOrdMap`] by shared reference.
 ///
@@ -126,7 +126,8 @@ impl<'a, T: IdOrdItem> FusedIterator for IterMut<'a, T> {}
 /// An iterator over a sub-range of items in an [`IdOrdMap`].
 ///
 /// This `struct` is created by the [`range`] and [`range_by`] methods on
-/// [`IdOrdMap`]. See their documentation for more.
+/// [`IdOrdMap`], and is returned by the [`ChunkBy`] iterator. See their
+/// documentation for more.
 ///
 /// [`range`]: crate::IdOrdMap::range
 /// [`range_by`]: crate::IdOrdMap::range_by
@@ -159,7 +160,7 @@ impl<'a, T: IdOrdItem> Iterator for Range<'a, T> {
 
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
-        let index = self.iter.next()?;
+        let &index = self.iter.next()?;
         Some(&self.items[index])
     }
 
@@ -172,13 +173,139 @@ impl<'a, T: IdOrdItem> Iterator for Range<'a, T> {
 impl<T: IdOrdItem> DoubleEndedIterator for Range<'_, T> {
     #[inline]
     fn next_back(&mut self) -> Option<Self::Item> {
-        let index = self.iter.next_back()?;
+        let &index = self.iter.next_back()?;
         Some(&self.items[index])
     }
 }
 
 // `iddqd_btree::Range` is a `FusedIterator`, so `Range` is as well.
 impl<T: IdOrdItem> FusedIterator for Range<'_, T> {}
+
+/// An iterator over runs of consecutive items in an [`IdOrdMap`].
+///
+/// This iterator returns each run as a [`Range`].
+///
+/// This `struct` is created by the [`chunk_by`] method on [`IdOrdMap`]. For
+/// more details, see its documentation.
+///
+/// [`IdOrdMap`]: crate::IdOrdMap
+/// [`chunk_by`]: crate::IdOrdMap::chunk_by
+pub struct ChunkBy<'a, T: IdOrdItem, F> {
+    remaining: Range<'a, T>,
+    // `Range` doesn't track its length so we track it here.
+    remaining_len: usize,
+    pred: F,
+}
+
+impl<'a, T: IdOrdItem, F> ChunkBy<'a, T, F> {
+    pub(super) fn new(
+        items: &'a ItemSet<T, Global>,
+        iter: btree_table::Range<'a>,
+        pred: F,
+    ) -> Self {
+        Self {
+            remaining: Range::new(items, iter),
+            remaining_len: items.len(),
+            pred,
+        }
+    }
+}
+
+// This isn't derived because that would require `T: Clone`.
+impl<T: IdOrdItem, F: Clone> Clone for ChunkBy<'_, T, F> {
+    fn clone(&self) -> Self {
+        Self {
+            remaining: self.remaining.clone(),
+            remaining_len: self.remaining_len,
+            pred: self.pred.clone(),
+        }
+    }
+}
+
+impl<T: IdOrdItem + fmt::Debug, F> fmt::Debug for ChunkBy<'_, T, F> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ChunkBy")
+            .field("remaining", &self.remaining)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'a, T: IdOrdItem, F> Iterator for ChunkBy<'a, T, F>
+where
+    F: FnMut(&T, &T) -> bool,
+{
+    type Item = Range<'a, T>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.remaining_len == 0 {
+            return None;
+        }
+
+        let items = self.remaining.items;
+        let mut chunk_len = 0;
+        let mut prev: Option<&'a T> = None;
+        let iter = self.remaining.iter.split_off_front_while(|&index| {
+            let item = &items[index];
+            let in_chunk = match prev {
+                Some(prev) => (self.pred)(prev, item),
+                None => true,
+            };
+            prev = Some(item);
+            chunk_len += usize::from(in_chunk);
+            in_chunk
+        });
+        self.remaining_len -= chunk_len;
+        Some(Range::new(items, iter))
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        // Here:
+        //
+        // Minimum: If there are any items left, they could all be in one chunk.
+        //
+        // Maximum: Each chunk has at least one item.
+        (self.remaining_len.min(1), Some(self.remaining_len))
+    }
+
+    #[inline]
+    fn last(mut self) -> Option<Self::Item> {
+        self.next_back()
+    }
+}
+
+impl<T: IdOrdItem, F> DoubleEndedIterator for ChunkBy<'_, T, F>
+where
+    F: FnMut(&T, &T) -> bool,
+{
+    fn next_back(&mut self) -> Option<Self::Item> {
+        if self.remaining_len == 0 {
+            return None;
+        }
+
+        let items = self.remaining.items;
+        let mut chunk_len = 0;
+        let mut following = None;
+        let iter = self.remaining.iter.split_off_back_while(|&index| {
+            let item = &items[index];
+            let in_chunk = match following {
+                Some(following) => (self.pred)(item, following),
+                None => true,
+            };
+            following = Some(item);
+            chunk_len += usize::from(in_chunk);
+            in_chunk
+        });
+        self.remaining_len -= chunk_len;
+        Some(Range::new(items, iter))
+    }
+}
+
+// Once `remaining` is empty, it stays empty, so `next` keeps returning `None`.
+impl<T: IdOrdItem, F> FusedIterator for ChunkBy<'_, T, F> where
+    F: FnMut(&T, &T) -> bool
+{
+}
 
 /// A mutable iterator over a sub-range of items in an [`IdOrdMap`].
 ///
@@ -216,7 +343,7 @@ impl<'a, T: IdOrdItem> Iterator for RangeMut<'a, T> {
 
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
-        let index = self.iter.next()?;
+        let &index = self.iter.next()?;
 
         // SAFETY: `ref_mut_at` requires that we pass each `index` at most once
         // for the lifetime of `self.items`. We do, because:
@@ -241,7 +368,7 @@ impl<'a, T: IdOrdItem> Iterator for RangeMut<'a, T> {
 impl<'a, T: IdOrdItem> DoubleEndedIterator for RangeMut<'a, T> {
     #[inline]
     fn next_back(&mut self) -> Option<Self::Item> {
-        let index = self.iter.next_back()?;
+        let &index = self.iter.next_back()?;
 
         // SAFETY: See the safety comment on `next`.
         Some(unsafe { ref_mut_at(&mut self.items, self.tables, index) })

@@ -1582,13 +1582,13 @@ fn panicky_range_map() -> IdOrdMap<PanickyItem> {
 ///
 /// `call` must disarm the countdown once the range is built, so that only
 /// `range*` can panic, and not the iteration after.
-fn sweep_range_panics<M, F, C>(
+fn sweep_range_panics<M, R, F, C>(
     map: &mut M,
     mut call: F,
     mut check_after: C,
-) -> (usize, usize)
+) -> (R, usize)
 where
-    F: FnMut(&mut M) -> usize,
+    F: FnMut(&mut M) -> R,
     C: FnMut(&M),
 {
     let mut panics = 0;
@@ -1598,7 +1598,7 @@ where
         disarm_panic();
         check_after(map);
         match result {
-            Some(count) => return (count, panics),
+            Some(value) => return (value, panics),
             None => panics += 1,
         }
     }
@@ -1696,6 +1696,61 @@ fn panicky_closure_range_by_unwinds() {
     check_range_unwinds("range_by", |map| {
         map.range_by(|key| panicky_range_cmp(&key))
     });
+}
+
+fn check_chunk_by_retries_the_same_chunk(chunk_direction: Direction) {
+    let map = panicky_range_map();
+    let mut chunks = map.chunk_by(|a, b| {
+        observe_panicky_call("chunk_by closure");
+        a.id / 5 == b.id / 5
+    });
+
+    let mut total_panics = 0;
+    let mut actual: Vec<Vec<u32>> = Vec::new();
+    loop {
+        let (chunk, panics) = sweep_range_panics(
+            &mut chunks,
+            |chunks| {
+                let chunk = match chunk_direction {
+                    Direction::Front => chunks.next(),
+                    Direction::Back => chunks.next_back(),
+                };
+                disarm_panic();
+                chunk
+            },
+            |_| {},
+        );
+        total_panics += panics;
+        let Some(chunk) = chunk else { break };
+
+        let mut front = Vec::new();
+        let mut back = Vec::new();
+        for (direction, item) in
+            drain_in_directions(chunk, &[Direction::Front, Direction::Back])
+        {
+            match direction {
+                Direction::Front => front.push(item.id),
+                Direction::Back => back.push(item.id),
+            }
+        }
+        front.extend(back.into_iter().rev());
+        actual.push(front);
+    }
+
+    match chunk_direction {
+        Direction::Front => {}
+        Direction::Back => actual.reverse(),
+    }
+    let ids: Vec<u32> = (0..24).collect();
+    let expected: Vec<&[u32]> = ids.chunk_by(|a, b| a / 5 == b / 5).collect();
+    assert_eq!(actual, expected);
+    assert!(total_panics > 0, "chunk_by should have panicked at least once");
+}
+
+#[test]
+fn panicky_closure_chunk_by_retries_the_same_chunk() {
+    check_chunk_by_retries_the_same_chunk(Direction::Front);
+    check_chunk_by_retries_the_same_chunk(Direction::Back);
 }
 
 // Test: Drop panic during remove.

@@ -5,6 +5,10 @@
 
 ### Added
 
+- `IdOrdMap::chunk_by`, which splits the map into runs of consecutive items, similar to `slice::chunk_by`. A closure is given each pair of consecutive items, and returns whether they belong in the same chunk. For example, if the key is `(rack, serial)`, `map.chunk_by(|a, b| a.rack == b.rack)` yields one chunk for each rack.
+
+- `id_ord_map::ChunkBy`, the iterator returned by `IdOrdMap::chunk_by`. It yields each chunk as an `id_ord_map::Range`, and can be iterated from both ends.
+
 - `Entry::or_insert_ref`, `Entry::or_insert_with_ref` and `VacantEntry::insert_ref` for `IdHashMap` and `BiHashMap`, matching `IdOrdMap`. These return a shared reference rather than a `RefMut`. For `BiHashMap`, where an entry can match two different items, the `Entry` methods return an `OccupiedEntryRef`.
 
 ### Changed

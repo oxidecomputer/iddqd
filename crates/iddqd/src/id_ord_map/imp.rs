@@ -1,6 +1,6 @@
 use super::{
-    CmpKey, Entry, IdOrdItem, IntoIter, Iter, IterMut, OccupiedEntry, Range,
-    RangeMut, RefMut, VacantEntry, tables::IdOrdMapTables,
+    ChunkBy, CmpKey, Entry, IdOrdItem, IntoIter, Iter, IterMut, OccupiedEntry,
+    Range, RangeMut, RefMut, VacantEntry, tables::IdOrdMapTables,
 };
 use crate::{
     IntoKeyBounds,
@@ -990,6 +990,65 @@ impl<T: IdOrdItem> IdOrdMap<T> {
             .key_to_item
             .range_by(|index| cmp(CmpKey::new(self.items[index].key())));
         RangeMut::new(&mut self.items, &self.tables, iter)
+    }
+
+    /// Splits the map into runs of consecutive items, and returns an iterator
+    /// over the runs.
+    ///
+    /// `pred` is called for every pair of consecutive items. If it returns true,
+    /// the two items are in the same chunk. Otherwise, a new chunk starts at the
+    /// second item. Each chunk is a [`Range`] with at least one item.
+    ///
+    /// This is similar to [`slice::chunk_by`]. It is particularly useful for
+    /// compound keys, to visit all the items that share a prefix of the key
+    /// together. To only visit the items for one prefix, use
+    /// [`range_by`](Self::range_by).
+    ///
+    /// The iterator is lazy: `pred` is called as each chunk is requested.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use iddqd::{IdOrdItem, IdOrdMap, id_upcast};
+    ///
+    /// #[derive(Debug)]
+    /// struct Sled {
+    ///     rack: String,
+    ///     serial: String,
+    /// }
+    ///
+    /// impl IdOrdItem for Sled {
+    ///     type Key<'a> = (&'a str, &'a str);
+    ///
+    ///     fn key(&self) -> Self::Key<'_> {
+    ///         (&self.rack, &self.serial)
+    ///     }
+    ///
+    ///     id_upcast!();
+    /// }
+    ///
+    /// let mut map = IdOrdMap::new();
+    /// for (rack, serial) in
+    ///     [("r2", "g"), ("r3", "a"), ("r3", "m"), ("r3", "z"), ("r4", "b")]
+    /// {
+    ///     let sled = Sled { rack: rack.to_owned(), serial: serial.to_owned() };
+    ///     map.insert_unique(sled).unwrap();
+    /// }
+    ///
+    /// let racks: Vec<Vec<_>> = map
+    ///     .chunk_by(|a, b| a.rack == b.rack)
+    ///     .map(|sleds| sleds.map(|sled| sled.serial.as_str()).collect())
+    ///     .collect();
+    /// assert_eq!(racks, [vec!["g"], vec!["a", "m", "z"], vec!["b"]]);
+    /// ```
+    ///
+    /// [`slice::chunk_by`]: https://doc.rust-lang.org/std/primitive.slice.html#method.chunk_by
+    pub fn chunk_by<F>(&self, pred: F) -> ChunkBy<'_, T, F>
+    where
+        F: FnMut(&T, &T) -> bool,
+    {
+        let iter = self.tables.key_to_item.range_by(|_| Ordering::Equal);
+        ChunkBy::new(&self.items, iter, pred)
     }
 
     /// Checks general invariants of the map.

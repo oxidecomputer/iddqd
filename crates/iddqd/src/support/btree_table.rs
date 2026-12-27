@@ -241,7 +241,7 @@ impl MapBTreeTable {
     where
         F: FnMut(ItemIndex) -> Ordering,
     {
-        self.items.range(|&stored| cmp(stored)).copied()
+        self.items.range(|&stored| cmp(stored))
     }
 
     pub(crate) fn prepare_insert<K, Q, F>(
@@ -385,7 +385,7 @@ impl MapBTreeTable {
 
 pub(crate) type Iter<'a> = Copied<iddqd_btree::Iter<'a, ItemIndex>>;
 
-pub(crate) type Range<'a> = Copied<iddqd_btree::Range<'a, ItemIndex>>;
+pub(crate) type Range<'a> = iddqd_btree::Range<'a, ItemIndex>;
 
 pub(crate) type IntoIter = iddqd_btree::IntoIter<ItemIndex>;
 
