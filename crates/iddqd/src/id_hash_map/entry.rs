@@ -166,7 +166,7 @@ impl<'a, T: IdHashItem, S: Clone + BuildHasher, A: Allocator>
         if !self.hash.is_same_hash(&map.tables.state, value.key()) {
             panic!("key hashes do not match");
         }
-        let Ok(index) = map.insert_unique_impl(value) else {
+        let Ok(index) = map.insert_unique_impl(value, self.hash) else {
             panic!("key already present in map");
         };
         &map.items[index]
@@ -190,7 +190,7 @@ impl<'a, T: IdHashItem, S: Clone + BuildHasher, A: Allocator>
         // To avoid running user code after inserting, clone the hasher before
         // inserting.
         let state = state.clone();
-        let Ok(index) = map.insert_unique_impl(value) else {
+        let Ok(index) = map.insert_unique_impl(value, self.hash) else {
             panic!("key already present in map");
         };
         RefMut::new(state, &mut map.items[index])
@@ -226,7 +226,7 @@ impl<'a, T: IdHashItem, S: Clone + BuildHasher, A: Allocator>
         if !self.hash.is_same_hash(state, value.key()) {
             panic!("key hashes do not match");
         }
-        let Ok(index) = self.map.insert_unique_impl(value) else {
+        let Ok(index) = self.map.insert_unique_impl(value, self.hash) else {
             panic!("key already present in map");
         };
         OccupiedEntry::new(self.map, index)

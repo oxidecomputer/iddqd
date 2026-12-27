@@ -21,6 +21,8 @@
 
   As a result, these types no longer detect a key that's changed through interior mutability while the item is only read.
 
+- `IdHashMap`'s `entry`, `insert_overwrite`, `extend`, `from_iter_unique`, and `VacantEntry`'s insert methods now hash keys fewer times. For example, `entry(key).or_insert(item)` now hashes a key twice rather than four times: once for `key`, and once for the item's key.
+
 - `IdOrdMap`'s `VacantEntry::insert`, `insert_ref` and `insert_entry` now panic if the value's key hashes differently from the key passed into `IdOrdMap::entry`. Also applies to the `Entry::or_insert` family of methods.
 
   This brings `IdOrdMap`'s behavior in line with `IdHashMap` and `BiHashMap`. (We're not treating this as a breaking change because the requirement was already documented.)
