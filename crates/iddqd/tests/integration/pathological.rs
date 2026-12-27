@@ -213,9 +213,9 @@ where
     );
 }
 
-// Test: The hash/Eq panic fires inside `make_hash`, after the `&mut T` has been
-// obtained via the raw pointer (IdOrdMap) or via `ValuesMut` (IdHashMap).
-// Catching the panic and continuing the iterator must not double-borrow.
+// Test: The hash/Eq panic fires after the `&mut T` has been obtained via the raw
+// pointer (IdOrdMap) or via `ValuesMut` (IdHashMap). Catching the panic and
+// continuing the iterator must not double-borrow.
 
 /// `PanickyKey` keeps panicking once its countdown hits 0 — including in
 /// `RefMut::drop`. Drop the yielded item *inside* the closure so its panic
@@ -248,14 +248,21 @@ fn id_hash_panic_during_iter_mut_no_ub() {
 
 #[test]
 fn id_ord_panic_during_iter_mut_no_ub() {
-    let mut map = IdOrdMap::<PanickyItem>::new();
-    for i in 0..16 {
-        map.insert_unique(PanickyItem { id: i }).unwrap();
+    // Mutating and dropping an item makes four calls that can panic: hashing the
+    // key and dropping it, once before the item is mutated and once after. Panic
+    // in each of them.
+    for calls_until_panic in 0..4 {
+        let mut map = IdOrdMap::<PanickyItem>::new();
+        for i in 0..16 {
+            map.insert_unique(PanickyItem { id: i }).unwrap();
+        }
+        arm_panic_after(calls_until_panic);
+        let count = drain_with_one_panic(map.iter_mut().map(|mut item| {
+            let _: &mut PanickyItem = &mut item;
+        }));
+        disarm_panic();
+        assert_eq!(count, 15, "exactly one item panicked");
     }
-    arm_panic_after(3);
-    let count = drain_with_one_panic(map.iter_mut());
-    disarm_panic();
-    assert!(count >= 15, "drained only {count}");
 }
 
 // Test: key using interior mutability where the returned value changes over

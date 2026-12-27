@@ -111,8 +111,7 @@ impl<'a, T: IdOrdItem> Entry<'a, T> {
                     let map = &mut *entry.map;
                     let item =
                         map.items.get_mut(entry.index).expect("index is valid");
-                    let hash = map.tables.make_hash(&*item);
-                    f(RefMut::new(hash, item));
+                    f(RefMut::new(item));
                 }
                 Entry::Occupied(entry)
             }
@@ -174,14 +173,10 @@ impl<'a, T: IdOrdItem> VacantEntry<'a, T> {
         if !self.hash.is_same_hash(&HASH_STATE, value.key()) {
             panic!("key hashes do not match");
         }
-        // Build the `RefMut` from the hash checked above, rather than hashing
-        // the key again after inserting. Hashing runs user code, and once the
-        // item is in the map, a panic there would leave the map changed even
-        // though `insert` panicked.
         let Ok(index) = map.insert_unique_impl(value) else {
             panic!("key already present in map");
         };
-        RefMut::new(self.hash, &mut map.items[index])
+        RefMut::new(&mut map.items[index])
     }
 
     /// Sets the value of the entry, and returns an `OccupiedEntry`.

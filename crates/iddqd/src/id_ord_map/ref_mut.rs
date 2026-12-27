@@ -1,5 +1,8 @@
 use super::IdOrdItem;
-use crate::support::{btree_table::HASH_STATE, map_hash::MapHash};
+use crate::support::{
+    btree_table::{HASH_STATE, MapBTreeTable},
+    map_hash::MapHash,
+};
 use core::{
     fmt,
     ops::{Deref, DerefMut},
@@ -8,7 +11,8 @@ use core::{
 /// A mutable reference to an [`IdOrdMap`] entry.
 ///
 /// This is a wrapper around a `&mut T` that panics when dropped, if the
-/// borrowed value's key has changed since the wrapper was created.
+/// borrowed value's key has changed since the value was first mutated through
+/// the wrapper.
 ///
 /// # Change detection
 ///
@@ -16,12 +20,16 @@ use core::{
 /// to enforce this invariant, and as part of that, [`IdOrdItem::Key`] requires
 /// that the key type implement [`Hash`].
 ///
-/// `RefMut` stores the `Hash` output of keys at creation time, and recomputes
-/// these hashes when it is dropped or when [`Self::into_ref`] is called. If a
-/// key changes, there's a small but non-negligible chance that its hash value
-/// stays the same[^collision-chance]. In that case, the map will no longer
-/// function correctly and might panic on access. This will not introduce memory
-/// safety issues, however.
+/// `RefMut` stores the `Hash` output of the key when the value is first
+/// borrowed mutably, and recomputes the hash when it is dropped or when
+/// [`Self::into_ref`] is called. If the value is only read, then the key isn't
+/// hashed. This means that `RefMut` doesn't notice if a key is changed through
+/// interior mutability, unless the value is also borrowed mutably first.
+///
+/// If a key changes, there's a small but non-negligible chance that its hash
+/// value stays the same[^collision-chance]. In that case, the map will no
+/// longer function correctly and might panic on access. This will not introduce
+/// memory safety issues, however.
 ///
 /// It is also possible to deliberately write pathological `Hash`
 /// implementations that collide more often. (Don't do this.)
@@ -50,9 +58,8 @@ pub struct RefMut<'a, T: IdOrdItem> {
 
 impl<'a, T: IdOrdItem> RefMut<'a, T> {
     #[inline]
-    pub(super) fn new(hash: MapHash, borrowed: &'a mut T) -> Self {
-        let inner = RefMutInner { hash, borrowed };
-        Self { inner: Some(inner) }
+    pub(super) fn new(borrowed: &'a mut T) -> Self {
+        Self { inner: Some(RefMutInner { hash: None, borrowed }) }
     }
 
     /// Converts this `RefMut` into a `&'a T`.
@@ -63,11 +70,16 @@ impl<'a, T: IdOrdItem> RefMut<'a, T> {
 
     /// Borrows self into a shorter-lived `RefMut`.
     ///
-    /// This `RefMut` will also check hash equality on drop.
+    /// This `RefMut` will also check hash equality on drop, if the value has been
+    /// mutated through it or through `self`.
     pub fn reborrow<'b>(&'b mut self) -> RefMut<'b, T> {
         let inner = self.inner.as_mut().unwrap();
-        let borrowed = &mut *inner.borrowed;
-        RefMut::new(inner.hash.clone(), borrowed)
+        RefMut {
+            inner: Some(RefMutInner {
+                hash: inner.hash.clone(),
+                borrowed: &mut *inner.borrowed,
+            }),
+        }
     }
 }
 
@@ -90,7 +102,13 @@ impl<'a, T: IdOrdItem> Deref for RefMut<'a, T> {
 
 impl<'a, T: IdOrdItem> DerefMut for RefMut<'a, T> {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        self.inner.as_mut().unwrap().borrowed
+        let inner = self.inner.as_mut().unwrap();
+        // Use `T::key(..)` rather than `.key()` to force the key trait function
+        // to be called for `T` rather than `&mut T`.
+        inner.hash.get_or_insert_with(|| {
+            MapBTreeTable::compute_hash(T::key(inner.borrowed))
+        });
+        inner.borrowed
     }
 }
 
@@ -106,7 +124,9 @@ impl<'a, T: IdOrdItem + fmt::Debug> fmt::Debug for RefMut<'a, T> {
 }
 
 struct RefMutInner<'a, T: IdOrdItem> {
-    hash: MapHash,
+    // The key's hash before any changes, or `None` if the value hasn't been
+    // borrowed mutably yet.
+    hash: Option<MapHash>,
     borrowed: &'a mut T,
 }
 
@@ -114,7 +134,9 @@ impl<'a, T: IdOrdItem> RefMutInner<'a, T> {
     #[inline]
     fn into_ref(self) -> &'a T {
         let borrowed: &'a T = self.borrowed;
-        if !self.hash.is_same_hash(&HASH_STATE, borrowed.key()) {
+        if let Some(hash) = self.hash
+            && !hash.is_same_hash(&HASH_STATE, borrowed.key())
+        {
             panic!("key changed during RefMut borrow");
         }
 

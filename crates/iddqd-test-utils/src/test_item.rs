@@ -13,6 +13,7 @@ use test_strategy::Arbitrary;
 
 thread_local! {
     static WITHOUT_CHAOS: Cell<bool> = const { Cell::new(false) };
+    static HASH_COUNT: Cell<usize> = const { Cell::new(0) };
 }
 
 #[cfg(feature = "default-hasher")]
@@ -37,6 +38,17 @@ where
     f();
     // Explicitly drop the guard to ensure that the chaos flag is reset.
     drop(guard);
+}
+
+/// Runs `f`, and returns how many times it hashed a test key, such as
+/// [`TestKey1`].
+pub fn hash_count<F, T>(f: F) -> usize
+where
+    F: FnOnce() -> T,
+{
+    HASH_COUNT.set(0);
+    f();
+    HASH_COUNT.get()
 }
 
 struct ChaosGuard {}
@@ -160,6 +172,7 @@ macro_rules! impl_test_key_traits {
     ($name:ty) => {
         impl std::hash::Hash for $name {
             fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+                HASH_COUNT.set(HASH_COUNT.get() + 1);
                 // TODO: add chaos testing for hashes
                 self.key.hash(state);
             }

@@ -1,10 +1,6 @@
-use super::IdOrdItem;
 use crate::{
     internal::{ValidateCompact, ValidationError},
-    support::{
-        alloc::Global, btree_table::MapBTreeTable, item_set::ItemSet,
-        map_hash::MapHash,
-    },
+    support::{alloc::Global, btree_table::MapBTreeTable, item_set::ItemSet},
 };
 
 #[derive(Clone, Debug, Default)]
@@ -28,9 +24,5 @@ impl IdOrdMapTables {
         })?;
 
         Ok(())
-    }
-
-    pub(super) fn make_hash<T: IdOrdItem>(&self, item: &T) -> MapHash {
-        MapBTreeTable::compute_hash(item.key())
     }
 }
