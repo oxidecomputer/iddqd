@@ -901,6 +901,22 @@ impl<'a, K, V> ExtractIfInner<'a, K, V> {
     }
 }
 
+impl<'a, K, V> Range<'a, K, V> {
+    pub(crate) fn split_off_front_while<F>(&mut self, pred: F) -> Self
+    where
+        F: FnMut(&'a K, &'a V) -> bool,
+    {
+        Range { inner: self.inner.split_off_front_while(pred) }
+    }
+
+    pub(crate) fn split_off_back_while<F>(&mut self, pred: F) -> Self
+    where
+        F: FnMut(&'a K, &'a V) -> bool,
+    {
+        Range { inner: self.inner.split_off_back_while(pred) }
+    }
+}
+
 impl<'a, K, V> Iterator for Range<'a, K, V> {
     type Item = (&'a K, &'a V);
 

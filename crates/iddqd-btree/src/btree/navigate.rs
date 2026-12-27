@@ -23,11 +23,19 @@ use core::{cmp::Ordering, hint, ptr};
 // between two neighboring elements has exactly one leaf edge, so the two always
 // end up meeting and don't cross each other.
 //
-// This invariant holds because the fields are private to this module, and the
-// only functions that build a `LeafRange` are `none`, `default`, `clone`,
-// `range_search` and `range_search_valmut`. The first two build an empty range,
-// and `clone` copies an existing one. Unsafe code relies on the invariant, so a
-// new constructor has to maintain it as well.
+// This invariant holds because the fields are private to this module, and only
+// these functions build a `LeafRange`:
+//
+// * `none` and `default` build an empty range.
+// * `clone` copies an existing range.
+// * `range_search` creates `front` at or before `back`, as described above.
+// * `range_search_valmut` uses the two edges that `range_search` returns.
+// * `split_off_front_while` cuts a range in two at a leaf edge that iterating
+//   from `front` reaches, so the edge is between `front` and `back`.
+// * `split_off_back_while` does the same, iterating from `back`.
+//
+// Unsafe code relies on the invariant, so a new constructor has to maintain it
+// as well.
 pub(super) struct LeafRange<BorrowType, K, V> {
     front:
         Option<Handle<NodeRef<BorrowType, K, V, marker::Leaf>, marker::Edge>>,
@@ -56,7 +64,7 @@ impl<BorrowType, K, V> LeafRange<BorrowType, K, V> {
     }
 }
 
-impl<'a, K, V> LeafRange<marker::Immut<'a>, K, V> {
+impl<'a, K: 'a, V: 'a> LeafRange<marker::Immut<'a>, K, V> {
     #[inline]
     pub(super) fn next_checked(&mut self) -> Option<(&'a K, &'a V)> {
         self.perform_next_checked(|kv| kv.into_kv())
@@ -65,6 +73,51 @@ impl<'a, K, V> LeafRange<marker::Immut<'a>, K, V> {
     #[inline]
     pub(super) fn next_back_checked(&mut self) -> Option<(&'a K, &'a V)> {
         self.perform_next_back_checked(|kv| kv.into_kv())
+    }
+
+    /// Removes the longest prefix for which `pred` returns true for every
+    /// element, and returns it as its own range.
+    ///
+    /// If `pred` panics, `self` is left unchanged.
+    pub(super) fn split_off_front_while<F>(&mut self, mut pred: F) -> Self
+    where
+        F: FnMut(&'a K, &'a V) -> bool,
+    {
+        let mut cursor = self.clone();
+        let mut split = self.front;
+        while let Some((k, v)) = cursor.next_checked() {
+            if !pred(k, v) {
+                break;
+            }
+            split = cursor.front;
+        }
+
+        let prefix = LeafRange { front: self.front, back: split };
+        self.front = split;
+        prefix
+    }
+
+    /// Removes the longest suffix for which `pred` returns true for every
+    /// element, and returns it as its own range.
+    ///
+    /// `pred` is called with elements in reverse order. If `pred` panics, `self`
+    /// is left unchanged.
+    pub(super) fn split_off_back_while<F>(&mut self, mut pred: F) -> Self
+    where
+        F: FnMut(&'a K, &'a V) -> bool,
+    {
+        let mut cursor = self.clone();
+        let mut split = self.back;
+        while let Some((k, v)) = cursor.next_back_checked() {
+            if !pred(k, v) {
+                break;
+            }
+            split = cursor.back;
+        }
+
+        let suffix = LeafRange { front: split, back: self.back };
+        self.back = split;
+        suffix
     }
 }
 
