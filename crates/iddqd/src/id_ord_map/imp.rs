@@ -1,6 +1,7 @@
 use super::{
-    ChunkBy, CmpKey, Entry, IdOrdItem, IntoIter, Iter, IterMut, OccupiedEntry,
-    Range, RangeMut, RefMut, VacantEntry, tables::IdOrdMapTables,
+    ChunkBy, ChunkByKey, CmpKey, Entry, IdOrdItem, IntoIter, Iter, IterMut,
+    OccupiedEntry, Range, RangeMut, RefMut, VacantEntry,
+    tables::IdOrdMapTables,
 };
 use crate::{
     IntoKeyBounds,
@@ -1049,6 +1050,74 @@ impl<T: IdOrdItem> IdOrdMap<T> {
     {
         let iter = self.tables.key_to_item.range_by(|_| Ordering::Equal);
         ChunkBy::new(&self.items, iter, pred)
+    }
+
+    /// Splits the map into runs of consecutive items for which `chunk_key`
+    /// returns the same value, and returns an iterator over the runs.
+    ///
+    /// Each element is the value that `chunk_key` returned, along with a
+    /// [`Range`] with at least one item.
+    ///
+    /// This is like [`chunk_by`](Self::chunk_by), but it also returns the value
+    /// that the items in each chunk have in common.
+    ///
+    /// Only items that are next to each other are grouped together, so it is
+    /// possible for the same value to be returned more than once. For example,
+    /// if the map is ordered by `(rack, serial)`:
+    ///
+    /// * Splitting by `rack` returns each rack once, since all the items for a rack
+    ///   are next to each other.
+    /// * Splitting by `serial` can return the same serial several times, once for
+    ///   each rack that has the same serial.
+    ///
+    /// The iterator is lazy: `chunk_key` is called as each chunk is requested.
+    /// It can be called more than once for an item.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use iddqd::{IdOrdItem, IdOrdMap, id_upcast};
+    ///
+    /// #[derive(Debug)]
+    /// struct Sled {
+    ///     rack: String,
+    ///     serial: String,
+    /// }
+    ///
+    /// impl IdOrdItem for Sled {
+    ///     type Key<'a> = (&'a str, &'a str);
+    ///
+    ///     fn key(&self) -> Self::Key<'_> {
+    ///         (&self.rack, &self.serial)
+    ///     }
+    ///
+    ///     id_upcast!();
+    /// }
+    ///
+    /// let mut map = IdOrdMap::new();
+    /// for (rack, serial) in
+    ///     [("r2", "g"), ("r3", "a"), ("r3", "m"), ("r3", "z"), ("r4", "b")]
+    /// {
+    ///     let sled = Sled { rack: rack.to_owned(), serial: serial.to_owned() };
+    ///     map.insert_unique(sled).unwrap();
+    /// }
+    ///
+    /// let sled_counts: Vec<_> = map
+    ///     .chunk_by_key(|sled| sled.rack.as_str())
+    ///     .map(|(rack, sleds)| (rack, sleds.count()))
+    ///     .collect();
+    /// assert_eq!(sled_counts, [("r2", 1), ("r3", 3), ("r4", 1)]);
+    /// ```
+    pub fn chunk_by_key<'a, K, F>(
+        &'a self,
+        chunk_key: F,
+    ) -> ChunkByKey<'a, T, F>
+    where
+        K: PartialEq,
+        F: FnMut(&'a T) -> K,
+    {
+        let iter = self.tables.key_to_item.range_by(|_| Ordering::Equal);
+        ChunkByKey::new(&self.items, iter, chunk_key)
     }
 
     /// Checks general invariants of the map.
