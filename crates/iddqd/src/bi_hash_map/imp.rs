@@ -603,8 +603,10 @@ impl<T: BiHashItem, S: Default + Clone + BuildHasher, A: Allocator + Default>
         let mut map = Self::default();
         map.reserve(iter.size_hint().0);
         for value in iter {
+            let hashes =
+                map.tables.make_hashes::<T>(&value.key1(), &value.key2());
             if let Err((value, indexes)) =
-                map.insert_unique_or_dup_indexes(value)
+                map.insert_unique_or_dup_indexes(value, hashes)
             {
                 // Removal produces owned duplicates, so that we don't need to
                 // specify `T: Clone` here.
@@ -1360,7 +1362,8 @@ impl<T: BiHashItem, S: Clone + BuildHasher, A: Allocator> BiHashMap<T, S, A> {
         &mut self,
         value: T,
     ) -> Result<(), DuplicateItem<T, &T>> {
-        let _ = self.insert_unique_impl(value)?;
+        let hashes = self.tables.make_hashes::<T>(&value.key1(), &value.key2());
+        let _ = self.insert_unique_impl(value, hashes)?;
         Ok(())
     }
 
@@ -1886,8 +1889,9 @@ impl<T: BiHashItem, S: Clone + BuildHasher, A: Allocator> BiHashMap<T, S, A> {
         // and `Q2`.
         let key1 = T::upcast_key1(key1);
         let key2 = T::upcast_key2(key2);
-        let index1 = self.find1_index(&key1);
-        let index2 = self.find2_index(&key2);
+        let hashes = self.tables.make_hashes::<T>(&key1, &key2);
+        let [index1, index2] =
+            self.find_indexes_prehashed(&hashes, &key1, &key2);
 
         match (index1, index2) {
             (Some(index1), Some(index2)) if index1 == index2 => {
@@ -1900,7 +1904,6 @@ impl<T: BiHashItem, S: Clone + BuildHasher, A: Allocator> BiHashMap<T, S, A> {
                 ))
             }
             (None, None) => {
-                let hashes = self.tables.make_hashes::<T>(&key1, &key2);
                 drop(key1);
                 drop(key2);
                 Entry::Vacant(VacantEntry::new(self, hashes))
@@ -2108,6 +2111,27 @@ impl<T: BiHashItem, S: Clone + BuildHasher, A: Allocator> BiHashMap<T, S, A> {
         self.find2_index(&key2)
     }
 
+    /// Returns the index of the item with `key1`, and the index of the item
+    /// with `key2`. These can be different items.
+    ///
+    /// `hashes` must be the hashes of the two keys.
+    fn find_indexes_prehashed<'a>(
+        &'a self,
+        hashes: &[MapHash; 2],
+        key1: &T::K1<'a>,
+        key2: &T::K2<'a>,
+    ) -> [Option<ItemIndex>; 2] {
+        let [hash1, hash2] = hashes;
+        [
+            self.tables
+                .k1_to_item
+                .find_index(hash1, key1, |index| self.items[index].key1()),
+            self.tables
+                .k2_to_item
+                .find_index(hash2, key2, |index| self.items[index].key2()),
+        ]
+    }
+
     /// Looks up the item that has both `key1` and `key2`, with the same
     /// borrow discipline as `find1_index_by_key`.
     fn find_unique_index_by_keys(
@@ -2129,9 +2153,9 @@ impl<T: BiHashItem, S: Clone + BuildHasher, A: Allocator> BiHashMap<T, S, A> {
         let key1 = value.key1();
         let key2 = value.key2();
 
-        let index1 = self.find1_index(&key1);
-        let index2 = self.find2_index(&key2);
         let hashes = self.tables.make_hashes::<T>(&key1, &key2);
+        let [index1, index2] =
+            self.find_indexes_prehashed(&hashes, &key1, &key2);
 
         let duplicates =
             PreparedDuplicate::from_indexes([index1, index2], |index| {
@@ -2302,11 +2326,15 @@ impl<T: BiHashItem, S: Clone + BuildHasher, A: Allocator> BiHashMap<T, S, A> {
         Some(RefMut::new(state, hashes, item))
     }
 
+    /// Inserts `value`, or returns an error if either of its keys is already
+    /// present. `hashes` must be the hashes of its keys.
+    #[inline]
     pub(super) fn insert_unique_impl(
         &mut self,
         value: T,
+        hashes: [MapHash; 2],
     ) -> Result<ItemIndex, DuplicateItem<T, &T>> {
-        match self.insert_unique_or_dup_indexes(value) {
+        match self.insert_unique_or_dup_indexes(value, hashes) {
             Ok(index) => Ok(index),
             Err((value, duplicates)) => Err(DuplicateItem::__internal_new(
                 value,
@@ -2315,9 +2343,12 @@ impl<T: BiHashItem, S: Clone + BuildHasher, A: Allocator> BiHashMap<T, S, A> {
         }
     }
 
+    // Benchmarks showed that `insert_unique` is slower if this isn't inlined.
+    #[inline]
     fn insert_unique_or_dup_indexes(
         &mut self,
         value: T,
+        hashes: [MapHash; 2],
     ) -> Result<ItemIndex, (T, BTreeSet<ItemIndex>)> {
         let mut duplicates = BTreeSet::new();
 
@@ -2327,7 +2358,7 @@ impl<T: BiHashItem, S: Clone + BuildHasher, A: Allocator> BiHashMap<T, S, A> {
         let (e1, e2) = {
             let k1 = value.key1();
             let k2 = value.key2();
-            let [hash1, hash2] = self.tables.make_hashes::<T>(&k1, &k2);
+            let [hash1, hash2] = hashes;
 
             let e1 = detect_dup_or_insert(
                 self.tables

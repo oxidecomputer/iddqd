@@ -12,7 +12,7 @@ use iddqd_test_utils::{
     naive_map::NaiveMap,
     test_item::{
         Alloc, HashBuilder, ItemMap, TestItem, TestKey1, TestKey2,
-        assert_iter_eq,
+        assert_iter_eq, hash_count,
     },
 };
 use std::{
@@ -698,6 +698,23 @@ fn get_mut_panics_if_key2_changes() {
     let mut map = BiHashMap::<TestItem, HashBuilder, Alloc>::make_new();
     map.insert_unique(TestItem::new(128, 'b', "y", "x")).unwrap();
     map.get1_mut(TestKey1::new(&128)).unwrap().key2 = 'c';
+}
+
+#[test]
+fn entry_and_insert_hash_counts() {
+    let mut map = BiHashMap::<TestItem, HashBuilder, Alloc>::make_new();
+    let item = |key1, key2| TestItem::new(key1, key2, "x", "v");
+
+    // `entry` hashes the keys it's given. Inserting into the entry also hashes
+    // the new item's keys, to check that they match.
+    let count = hash_count(|| {
+        map.entry(TestKey1::new(&1), TestKey2::new('a'))
+            .or_insert_ref(item(1, 'a'));
+    });
+    assert_eq!(count, 4);
+
+    assert_eq!(hash_count(|| map.insert_unique(item(2, 'b')).unwrap()), 2);
+    assert_eq!(hash_count(|| map.insert_overwrite(item(3, 'c'))), 2);
 }
 
 #[test]
