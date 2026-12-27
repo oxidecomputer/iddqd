@@ -593,6 +593,22 @@ fn ref_mut_only_hashes_key_on_mutation() {
 }
 
 #[test]
+fn entry_and_insert_hash_counts() {
+    let mut map = IdHashMap::<TestItem, HashBuilder, Alloc>::make_new();
+    let item = |key1| TestItem::new(key1, 'a', "x", "v");
+
+    // `entry` hashes the key it's given. Inserting into the entry also hashes
+    // the new item's key, to check that it matches.
+    let count = hash_count(|| {
+        map.entry(TestKey1::new(&1)).or_insert_ref(item(1));
+    });
+    assert_eq!(count, 2);
+
+    assert_eq!(hash_count(|| map.insert_unique(item(2)).unwrap()), 1);
+    assert_eq!(hash_count(|| map.insert_overwrite(item(3))), 1);
+}
+
+#[test]
 fn entry_examples() {
     let mut map = IdHashMap::<TestItem, HashBuilder, Alloc>::make_new();
     let item1 = TestItem::new(0, 'a', "x", "v");

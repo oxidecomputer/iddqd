@@ -1063,17 +1063,16 @@ impl<T: IdHashItem, S: Clone + BuildHasher, A: Allocator> IdHashMap<T, S, A> {
         //   the map remains structurally sound.)
         //
         // * In the vacant case, the lookup has already established that
-        //   the key is unique. Calling `VacantEntry::insert_entry` would
-        //   route back through `insert_unique_impl` and check for
-        //   duplicates again, while `VacantEntry::insert` would also create
-        //   a `RefMut` and re-hash the key. We use
-        //   `VacantEntry::insert_known_unique` instead, which avoids both.
+        //   the key is unique. Calling `VacantEntry::insert` or
+        //   `insert_entry` would hash the key again, and check for
+        //   duplicates again. We use `VacantEntry::insert_known_unique`
+        //   instead, which avoids both.
         let key = T::upcast_key(value.key());
-        if let Some(index) = self.find_index(&key) {
+        let hash = self.make_key_hash(&key);
+        if let Some(index) = self.find_index_prehashed(&hash, &key) {
             drop(key);
             return Some(self.items.replace(index, value));
         }
-        let hash = self.make_key_hash(&key);
         drop(key);
         VacantEntry::new(self, hash).insert_known_unique(value);
         None
@@ -1124,7 +1123,8 @@ impl<T: IdHashItem, S: Clone + BuildHasher, A: Allocator> IdHashMap<T, S, A> {
         &mut self,
         value: T,
     ) -> Result<(), DuplicateItem<T, &T>> {
-        let _ = self.insert_unique_impl(value)?;
+        let hash = self.make_key_hash(&value.key());
+        let _ = self.insert_unique_impl(value, hash)?;
         Ok(())
     }
 
@@ -1311,11 +1311,11 @@ impl<T: IdHashItem, S: Clone + BuildHasher, A: Allocator> IdHashMap<T, S, A> {
         // See the "Mutable lookups take owned keys" section in the crate docs
         // for why this takes `T::Key<'_>` rather than a `Q`.
         let key = T::upcast_key(key);
-        if let Some(index) = self.find_index(&key) {
+        let hash = self.make_key_hash(&key);
+        if let Some(index) = self.find_index_prehashed(&hash, &key) {
             drop(key);
             return Entry::Occupied(OccupiedEntry::new(self, index));
         }
-        let hash = self.make_key_hash(&key);
         drop(key);
         Entry::Vacant(VacantEntry::new(self, hash))
     }
@@ -1443,6 +1443,18 @@ impl<T: IdHashItem, S: Clone + BuildHasher, A: Allocator> IdHashMap<T, S, A> {
             .find_index(&hash, k, |index| self.items[index].key())
     }
 
+    /// Like [`Self::find_index`], but with the hash from
+    /// [`Self::make_key_hash`].
+    fn find_index_prehashed<'a>(
+        &'a self,
+        hash: &MapHash,
+        key: &T::Key<'a>,
+    ) -> Option<ItemIndex> {
+        self.tables
+            .key_to_item
+            .find_index(hash, key, |index| self.items[index].key())
+    }
+
     /// Looks up an owned key, borrowing `self` only for as long as the
     /// upcast key lives.
     ///
@@ -1471,15 +1483,20 @@ impl<T: IdHashItem, S: Clone + BuildHasher, A: Allocator> IdHashMap<T, S, A> {
         Some(RefMut::new(state, item))
     }
 
+    /// Inserts `value`, or returns an error if its key is already present.
+    /// `hash` must be the hash of `value.key()`.
+    // Benchmarks showed that `insert_unique` is slower if this
+    // isn't inlined.
+    #[inline]
     pub(super) fn insert_unique_impl(
         &mut self,
         value: T,
+        hash: MapHash,
     ) -> Result<ItemIndex, DuplicateItem<T, &T>> {
         // Check for duplicates *before* inserting the new item, because we
         // don't want to partially insert the new item and then have to roll
         // back.
         let key = value.key();
-        let hash = MapHash::compute(&self.tables.state, &key);
 
         let entry = match self
             .tables
