@@ -191,9 +191,7 @@ impl<T: IdOrdItem> FusedIterator for Range<'_, T> {}
 /// [`IdOrdMap`]: crate::IdOrdMap
 /// [`chunk_by`]: crate::IdOrdMap::chunk_by
 pub struct ChunkBy<'a, T: IdOrdItem, F> {
-    remaining: Range<'a, T>,
-    // `Range` doesn't track its length so we track it here.
-    remaining_len: usize,
+    remaining: RemainingItems<'a, T>,
     pred: F,
 }
 
@@ -203,29 +201,21 @@ impl<'a, T: IdOrdItem, F> ChunkBy<'a, T, F> {
         iter: btree_table::Range<'a>,
         pred: F,
     ) -> Self {
-        Self {
-            remaining: Range::new(items, iter),
-            remaining_len: items.len(),
-            pred,
-        }
+        Self { remaining: RemainingItems::new(items, iter), pred }
     }
 }
 
 // This isn't derived because that would require `T: Clone`.
 impl<T: IdOrdItem, F: Clone> Clone for ChunkBy<'_, T, F> {
     fn clone(&self) -> Self {
-        Self {
-            remaining: self.remaining.clone(),
-            remaining_len: self.remaining_len,
-            pred: self.pred.clone(),
-        }
+        Self { remaining: self.remaining.clone(), pred: self.pred.clone() }
     }
 }
 
 impl<T: IdOrdItem + fmt::Debug, F> fmt::Debug for ChunkBy<'_, T, F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ChunkBy")
-            .field("remaining", &self.remaining)
+            .field("remaining", &self.remaining.items)
             .finish_non_exhaustive()
     }
 }
@@ -237,35 +227,20 @@ where
     type Item = Range<'a, T>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.remaining_len == 0 {
-            return None;
-        }
-
-        let items = self.remaining.items;
-        let mut chunk_len = 0;
-        let mut prev: Option<&'a T> = None;
-        let iter = self.remaining.iter.split_off_front_while(|&index| {
-            let item = &items[index];
+        let mut prev = None;
+        self.remaining.split_off_front_while(|item| {
             let in_chunk = match prev {
                 Some(prev) => (self.pred)(prev, item),
                 None => true,
             };
             prev = Some(item);
-            chunk_len += usize::from(in_chunk);
             in_chunk
-        });
-        self.remaining_len -= chunk_len;
-        Some(Range::new(items, iter))
+        })
     }
 
     #[inline]
     fn size_hint(&self) -> (usize, Option<usize>) {
-        // Here:
-        //
-        // Minimum: If there are any items left, they could all be in one chunk.
-        //
-        // Maximum: Each chunk has at least one item.
-        (self.remaining_len.min(1), Some(self.remaining_len))
+        self.remaining.size_hint()
     }
 
     #[inline]
@@ -279,32 +254,105 @@ where
     F: FnMut(&T, &T) -> bool,
 {
     fn next_back(&mut self) -> Option<Self::Item> {
-        if self.remaining_len == 0 {
-            return None;
-        }
-
-        let items = self.remaining.items;
-        let mut chunk_len = 0;
         let mut following = None;
-        let iter = self.remaining.iter.split_off_back_while(|&index| {
-            let item = &items[index];
+        self.remaining.split_off_back_while(|item| {
             let in_chunk = match following {
                 Some(following) => (self.pred)(item, following),
                 None => true,
             };
             following = Some(item);
-            chunk_len += usize::from(in_chunk);
             in_chunk
-        });
-        self.remaining_len -= chunk_len;
-        Some(Range::new(items, iter))
+        })
     }
 }
 
-// Once `remaining` is empty, it stays empty, so `next` keeps returning `None`.
+// Once there are no items left, `next` keeps returning `None`.
 impl<T: IdOrdItem, F> FusedIterator for ChunkBy<'_, T, F> where
     F: FnMut(&T, &T) -> bool
 {
+}
+
+/// The items that haven't been returned as part of a chunk yet.
+struct RemainingItems<'a, T: IdOrdItem> {
+    items: Range<'a, T>,
+    // `Range` doesn't track its length so we track it here.
+    len: usize,
+}
+
+impl<'a, T: IdOrdItem> RemainingItems<'a, T> {
+    fn new(
+        items: &'a ItemSet<T, Global>,
+        iter: btree_table::Range<'a>,
+    ) -> Self {
+        Self { items: Range::new(items, iter), len: items.len() }
+    }
+
+    /// Removes a chunk from the front, or returns `None` if there are no items
+    /// left.
+    ///
+    /// `in_chunk` must return true for the first item it's called with, since a
+    /// chunk is never empty.
+    fn split_off_front_while<F>(
+        &mut self,
+        mut in_chunk: F,
+    ) -> Option<Range<'a, T>>
+    where
+        F: FnMut(&'a T) -> bool,
+    {
+        if self.len == 0 {
+            return None;
+        }
+
+        let items = self.items.items;
+        let mut chunk_len = 0;
+        let iter = self.items.iter.split_off_front_while(|&index| {
+            let in_chunk = in_chunk(&items[index]);
+            chunk_len += usize::from(in_chunk);
+            in_chunk
+        });
+        self.len -= chunk_len;
+        Some(Range::new(items, iter))
+    }
+
+    /// Like [`Self::split_off_front_while`], but removes a chunk from the back.
+    fn split_off_back_while<F>(
+        &mut self,
+        mut in_chunk: F,
+    ) -> Option<Range<'a, T>>
+    where
+        F: FnMut(&'a T) -> bool,
+    {
+        if self.len == 0 {
+            return None;
+        }
+
+        let items = self.items.items;
+        let mut chunk_len = 0;
+        let iter = self.items.iter.split_off_back_while(|&index| {
+            let in_chunk = in_chunk(&items[index]);
+            chunk_len += usize::from(in_chunk);
+            in_chunk
+        });
+        self.len -= chunk_len;
+        Some(Range::new(items, iter))
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        // Here:
+        //
+        // Minimum: If there are any items left, they could all be in one chunk.
+        //
+        // Maximum: Each chunk has at least one item.
+        (self.len.min(1), Some(self.len))
+    }
+}
+
+// This isn't derived because that would require `T: Clone`.
+impl<T: IdOrdItem> Clone for RemainingItems<'_, T> {
+    fn clone(&self) -> Self {
+        Self { items: self.items.clone(), len: self.len }
+    }
 }
 
 /// A mutable iterator over a sub-range of items in an [`IdOrdMap`].
