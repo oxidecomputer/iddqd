@@ -51,6 +51,6 @@ impl<S: BuildHasher, A: Allocator> IdHashMapTables<S, A> {
         &self,
         key: &T::Key<'_>,
     ) -> MapHash {
-        self.key_to_item.compute_hash(&self.state, key)
+        MapHash::compute(&self.state, key)
     }
 }

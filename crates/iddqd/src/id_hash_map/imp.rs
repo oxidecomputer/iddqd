@@ -1437,9 +1437,10 @@ impl<T: IdHashItem, S: Clone + BuildHasher, A: Allocator> IdHashMap<T, S, A> {
     where
         Q: Hash + Equivalent<T::Key<'a>> + ?Sized,
     {
+        let hash = MapHash::compute(&self.tables.state, k);
         self.tables
             .key_to_item
-            .find_index(&self.tables.state, k, |index| self.items[index].key())
+            .find_index(&hash, k, |index| self.items[index].key())
     }
 
     /// Looks up an owned key, borrowing `self` only for as long as the
@@ -1478,12 +1479,12 @@ impl<T: IdHashItem, S: Clone + BuildHasher, A: Allocator> IdHashMap<T, S, A> {
         // don't want to partially insert the new item and then have to roll
         // back.
         let key = value.key();
-        let state = &self.tables.state;
+        let hash = MapHash::compute(&self.tables.state, &key);
 
         let entry = match self
             .tables
             .key_to_item
-            .entry(state, key, |index| self.items[index].key())
+            .entry(hash, key, |index| self.items[index].key())
         {
             hash_table::Entry::Occupied(slot) => {
                 let index = slot.get();

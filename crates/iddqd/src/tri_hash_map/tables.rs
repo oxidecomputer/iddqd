@@ -84,9 +84,9 @@ impl<S: Clone + BuildHasher, A: Allocator> TriHashMapTables<S, A> {
         key3: &T::K3<'_>,
     ) -> [MapHash; 3] {
         [
-            self.k1_to_item.compute_hash(&self.state, key1),
-            self.k2_to_item.compute_hash(&self.state, key2),
-            self.k3_to_item.compute_hash(&self.state, key3),
+            MapHash::compute(&self.state, key1),
+            MapHash::compute(&self.state, key2),
+            MapHash::compute(&self.state, key3),
         ]
     }
 }

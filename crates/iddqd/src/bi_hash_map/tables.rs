@@ -68,8 +68,8 @@ impl<S: Clone + BuildHasher, A: Allocator> BiHashMapTables<S, A> {
         k1: &T::K1<'_>,
         k2: &T::K2<'_>,
     ) -> [MapHash; 2] {
-        let h1 = self.k1_to_item.compute_hash(&self.state, k1);
-        let h2 = self.k2_to_item.compute_hash(&self.state, k2);
+        let h1 = MapHash::compute(&self.state, k1);
+        let h2 = MapHash::compute(&self.state, k2);
 
         [h1, h2]
     }
