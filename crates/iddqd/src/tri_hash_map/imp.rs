@@ -1610,28 +1610,29 @@ impl<T: TriHashItem, S: Clone + BuildHasher, A: Allocator> TriHashMap<T, S, A> {
         // Check for duplicates *before* inserting the new item, because we
         // don't want to partially insert the new item and then have to roll
         // back.
-        let state = &self.tables.state;
         let (e1, e2, e3) = {
             let k1 = value.key1();
             let k2 = value.key2();
             let k3 = value.key3();
+            let [hash1, hash2, hash3] =
+                self.tables.make_hashes_for_keys::<T>(&k1, &k2, &k3);
 
             let e1 = detect_dup_or_insert(
                 self.tables
                     .k1_to_item
-                    .entry(state, k1, |index| self.items[index].key1()),
+                    .entry(hash1, k1, |index| self.items[index].key1()),
                 &mut duplicates,
             );
             let e2 = detect_dup_or_insert(
                 self.tables
                     .k2_to_item
-                    .entry(state, k2, |index| self.items[index].key2()),
+                    .entry(hash2, k2, |index| self.items[index].key2()),
                 &mut duplicates,
             );
             let e3 = detect_dup_or_insert(
                 self.tables
                     .k3_to_item
-                    .entry(state, k3, |index| self.items[index].key3()),
+                    .entry(hash3, k3, |index| self.items[index].key3()),
                 &mut duplicates,
             );
             (e1, e2, e3)
@@ -2751,9 +2752,10 @@ impl<T: TriHashItem, S: Clone + BuildHasher, A: Allocator> TriHashMap<T, S, A> {
     where
         Q: Hash + Equivalent<T::K1<'a>> + ?Sized,
     {
+        let hash = MapHash::compute(&self.tables.state, k);
         self.tables
             .k1_to_item
-            .find_index(&self.tables.state, k, |index| self.items[index].key1())
+            .find_index(&hash, k, |index| self.items[index].key1())
     }
 
     fn find2<'a, Q>(&'a self, k: &Q) -> Option<&'a T>
@@ -2767,9 +2769,10 @@ impl<T: TriHashItem, S: Clone + BuildHasher, A: Allocator> TriHashMap<T, S, A> {
     where
         Q: Hash + Equivalent<T::K2<'a>> + ?Sized,
     {
+        let hash = MapHash::compute(&self.tables.state, k);
         self.tables
             .k2_to_item
-            .find_index(&self.tables.state, k, |index| self.items[index].key2())
+            .find_index(&hash, k, |index| self.items[index].key2())
     }
 
     fn find3<'a, Q>(&'a self, k: &Q) -> Option<&'a T>
@@ -2783,9 +2786,10 @@ impl<T: TriHashItem, S: Clone + BuildHasher, A: Allocator> TriHashMap<T, S, A> {
     where
         Q: Hash + Equivalent<T::K3<'a>> + ?Sized,
     {
+        let hash = MapHash::compute(&self.tables.state, k);
         self.tables
             .k3_to_item
-            .find_index(&self.tables.state, k, |index| self.items[index].key3())
+            .find_index(&hash, k, |index| self.items[index].key3())
     }
 
     /// Looks up an owned `key1`, borrowing `self` only for as long as the

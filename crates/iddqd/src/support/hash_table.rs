@@ -40,10 +40,7 @@ use crate::internal::{
     TableValidationError, ValidateCompact, table_validation_fail,
 };
 use alloc::vec::Vec;
-use core::{
-    fmt,
-    hash::{BuildHasher, Hash},
-};
+use core::fmt;
 use equivalent::Equivalent;
 #[cfg(not(soteria))]
 use hashbrown::{HashTable, hash_table};
@@ -160,41 +157,37 @@ impl<A: Allocator> MapHashTable<A> {
         Ok(())
     }
 
-    pub(crate) fn compute_hash<S: BuildHasher, K: Hash + Eq>(
+    /// Returns the index for `key`.
+    ///
+    /// `hash` must be the hash of `key`.
+    pub(crate) fn find_index<K, Q, F>(
         &self,
-        state: &S,
-        key: K,
-    ) -> MapHash {
-        MapHash::compute(state, key)
-    }
-
-    // Ensure that K has a consistent hash.
-    pub(crate) fn find_index<S: BuildHasher, K, Q, F>(
-        &self,
-        state: &S,
+        hash: &MapHash,
         key: &Q,
         lookup: F,
     ) -> Option<ItemIndex>
     where
         F: Fn(ItemIndex) -> K,
-        Q: ?Sized + Hash + Equivalent<K>,
+        Q: ?Sized + Equivalent<K>,
     {
-        let hash = MapHash::compute(state, key).hash();
         self.items
-            .find(hash, |stored| key.equivalent(&lookup(stored.ix)))
+            .find(hash.hash(), |stored| key.equivalent(&lookup(stored.ix)))
             .map(|stored| stored.ix)
     }
 
-    pub(crate) fn entry<S: BuildHasher, K: Hash + Eq, F>(
+    /// Returns the entry for `key`.
+    ///
+    /// `hash` must be the hash of `key`.
+    pub(crate) fn entry<K: Eq, F>(
         &mut self,
-        state: &S,
+        hash: MapHash,
         key: K,
         lookup: F,
     ) -> Entry<'_, A>
     where
         F: Fn(ItemIndex) -> K,
     {
-        let hash = MapHash::compute(state, &key).hash();
+        let hash = hash.hash();
         match self.items.entry(
             hash,
             |stored| lookup(stored.ix) == key,
