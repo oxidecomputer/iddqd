@@ -1,5 +1,5 @@
 use crate::hegel_support::{
-    CompactnessChange, DrawnRange, draw_directions, draw_fill_batch,
+    CompactnessChange, Direction, DrawnRange, draw_directions, draw_fill_batch,
     draw_lookup_key1, draw_shuffle, test_item, walk_range,
     write_through_yielded,
 };
@@ -21,6 +21,7 @@ use iddqd_test_utils::{
 use std::{
     borrow::Cow,
     cmp::Ordering,
+    collections::VecDeque,
     fmt,
     hash::{Hash, Hasher},
     ops::Bound,
@@ -628,6 +629,73 @@ impl IdOrdMapMachine {
         let yielded = walk_range(iter, &directions, expected);
         write_through_yielded(yielded, &mut self.naive);
         self.check_valid(CompactnessChange::NoChange);
+    }
+
+    #[rule]
+    fn chunk_by(&mut self, tc: TestCase) {
+        let max_gap = tc.draw(gs::integers::<u8>().max_value(8));
+        let directions = draw_directions(&tc);
+        let chunk_directions = draw_directions(&tc);
+        let same_chunk =
+            |a: &TestItem, b: &TestItem| b.key1 - a.key1 <= max_gap;
+        let mut called_with = Vec::new();
+
+        let mut naive_items = self.naive.iter().collect::<Vec<_>>();
+        naive_items.sort_by(|a, b| a.key().cmp(&b.key()));
+        let mut expected: VecDeque<_> =
+            naive_items.chunk_by(|a, b| same_chunk(a, b)).collect();
+
+        let mut chunks = self.map.chunk_by(|a, b| {
+            called_with.push((a.key1, b.key1));
+            same_chunk(a, b)
+        });
+        // `chunks` can't be cloned because its closure isn't `Clone`. Iterate
+        // over another copy alongside it to test `clone` and `last`.
+        let mut cloneable = self.map.chunk_by(same_chunk);
+        for direction in chunk_directions.iter().cycle() {
+            let items_left = expected.iter().map(|chunk| chunk.len()).sum();
+            assert_eq!(
+                chunks.size_hint(),
+                (usize::from(items_left > 0), Some(items_left)),
+            );
+            let last = cloneable.clone().last();
+            assert_eq!(
+                last.map(|chunk| chunk.collect::<Vec<_>>()).as_deref(),
+                expected.back().copied(),
+            );
+
+            let (chunk, expected_chunk) = match direction {
+                Direction::Front => {
+                    cloneable.next();
+                    (chunks.next(), expected.pop_front())
+                }
+                Direction::Back => {
+                    cloneable.next_back();
+                    (chunks.next_back(), expected.pop_back())
+                }
+            };
+            let Some(chunk) = chunk else {
+                assert_eq!(expected_chunk, None, "chunk_by ended early");
+                break;
+            };
+            let expected_chunk =
+                expected_chunk.expect("chunk_by yields no extra chunks");
+            walk_range(
+                chunk,
+                &directions,
+                expected_chunk.iter().copied().collect(),
+            );
+        }
+        assert!(chunks.next().is_none(), "chunk_by is fused (next)");
+        assert!(chunks.next_back().is_none(), "chunk_by is fused (next_back)");
+
+        // Each pair is compared once, no matter which end it is reached from.
+        called_with.sort_unstable();
+        let expected_calls: Vec<_> = naive_items
+            .windows(2)
+            .map(|pair| (pair[0].key1, pair[1].key1))
+            .collect();
+        assert_eq!(called_with, expected_calls);
     }
 
     #[invariant(always_run)]
