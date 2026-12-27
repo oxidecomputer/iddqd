@@ -3,6 +3,8 @@
 <!-- next-header -->
 ## Unreleased - ReleaseDate
 
+## [0.5.5] - 2026-12-27
+
 ### Added
 
 - `IdOrdMap::chunk_by`, which splits the map into runs of consecutive items, similar to `slice::chunk_by`. A closure is given each pair of consecutive items, and returns whether they belong in the same chunk. For example, if the key is `(rack, serial)`, `map.chunk_by(|a, b| a.rack == b.rack)` yields one chunk for each rack.
@@ -448,6 +450,7 @@ Thanks to [aatifsyed](https://github.com/aatifsyed) for your first contribution!
 Initial release.
 
 <!-- next-url -->
+[0.5.5]: https://github.com/oxidecomputer/iddqd/releases/tag/iddqd-0.5.5
 [0.5.4]: https://github.com/oxidecomputer/iddqd/releases/tag/iddqd-0.5.4
 [0.5.3]: https://github.com/oxidecomputer/iddqd/releases/tag/iddqd-0.5.3
 [0.5.2]: https://github.com/oxidecomputer/iddqd/releases/tag/iddqd-0.5.2
