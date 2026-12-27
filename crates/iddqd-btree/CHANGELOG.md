@@ -3,6 +3,10 @@
 <!-- next-header -->
 ## Unreleased - ReleaseDate
 
+### Added
+
+- `Range::split_off_front_while` and `Range::split_off_back_while`, which remove elements from the front or back of a range for as long as a closure returns true, and return them as a separate `Range`.
+
 ## [0.1.1] - 2026-12-14
 
 ### Added

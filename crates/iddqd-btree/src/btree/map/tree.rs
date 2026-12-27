@@ -734,13 +734,96 @@ impl<T> FusedIterator for Iter<'_, T> {}
 
 /// An iterator over a sub-range of the items of a `BTree`, in ascending order.
 ///
-/// Created by the [`range`] method on [`BTree`]. See its documentation for
-/// more.
+/// Created by the [`range`] method on [`BTree`], and by
+/// [`Range::split_off_front_while`]. See their documentation for more.
 ///
 /// [`range`]: BTree::range
 #[must_use = "iterators are lazy and do nothing unless consumed"]
 pub struct Range<'a, T> {
     inner: MapRange<'a, (), T>,
+}
+
+impl<'a, T> Range<'a, T> {
+    /// Removes elements from the front of this range for as long as `pred`
+    /// returns true, and returns them as a separate range.
+    ///
+    /// Afterwards, this range starts at the first element for which `pred`
+    /// returned false. If there isn't one, this range is empty.
+    ///
+    /// `pred` is called with each element in order, up to and including the
+    /// first element for which it returns false. If `pred` panics, this range
+    /// is left unchanged.
+    ///
+    /// # Examples
+    ///
+    /// Split a range into runs of elements that have the same first field:
+    ///
+    /// ```
+    /// use iddqd_btree::{BTree, Entry};
+    /// use std::cmp::Ordering;
+    ///
+    /// let mut tree: BTree<(u32, &str)> = BTree::new();
+    /// for pair in [(1, "a"), (3, "a"), (3, "b"), (4, "a")] {
+    ///     if let Entry::Vacant(entry) = tree.entry(|stored| stored.cmp(&pair)) {
+    ///         entry.insert(pair);
+    ///     }
+    /// }
+    ///
+    /// let mut rest = tree.range(|_| Ordering::Equal);
+    /// let mut runs = Vec::new();
+    /// while let Some(first) = rest.clone().next() {
+    ///     let run = rest.split_off_front_while(|pair| pair.0 == first.0);
+    ///     runs.push(run.map(|pair| pair.1).collect::<Vec<_>>());
+    /// }
+    /// assert_eq!(runs, [vec!["a"], vec!["a", "b"], vec!["a"]]);
+    /// ```
+    #[must_use = "the removed elements are returned as a separate range"]
+    pub fn split_off_front_while<F>(&mut self, mut pred: F) -> Self
+    where
+        F: FnMut(&'a T) -> bool,
+    {
+        Self {
+            inner: self.inner.split_off_front_while(|(), value| pred(value)),
+        }
+    }
+
+    /// Removes elements from the back of this range for as long as `pred`
+    /// returns true, and returns them as a separate range.
+    ///
+    /// Afterwards, this range ends with the last element for which `pred`
+    /// returned false. If there isn't one, this range is empty.
+    ///
+    /// The returned range is in ascending order, like any other range.
+    ///
+    /// `pred` is called with each element in reverse order, up to and including
+    /// the first one for which it returns false. If `pred` panics, this range
+    /// is left unchanged.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use iddqd_btree::{BTree, Entry};
+    /// use std::cmp::Ordering;
+    ///
+    /// let mut tree: BTree<u32> = BTree::new();
+    /// for value in 0..6 {
+    ///     if let Entry::Vacant(entry) = tree.entry(|stored| stored.cmp(&value)) {
+    ///         entry.insert(value);
+    ///     }
+    /// }
+    ///
+    /// let mut range = tree.range(|_| Ordering::Equal);
+    /// let back = range.split_off_back_while(|value| *value >= 4);
+    /// assert_eq!(range.collect::<Vec<_>>(), [&0, &1, &2, &3]);
+    /// assert_eq!(back.collect::<Vec<_>>(), [&4, &5]);
+    /// ```
+    #[must_use = "the removed elements are returned as a separate range"]
+    pub fn split_off_back_while<F>(&mut self, mut pred: F) -> Self
+    where
+        F: FnMut(&'a T) -> bool,
+    {
+        Self { inner: self.inner.split_off_back_while(|(), value| pred(value)) }
+    }
 }
 
 impl<T> Clone for Range<'_, T> {

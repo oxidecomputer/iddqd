@@ -8,7 +8,7 @@ use iddqd_test_base::iter::collect_exact_size;
 use std::{
     boxed::Box,
     cell::Cell,
-    collections::BTreeSet as NaiveSet,
+    collections::{BTreeSet as NaiveSet, VecDeque},
     iter,
     ops::{Bound, RangeBounds},
     panic::{AssertUnwindSafe, UnwindSafe, catch_unwind},
@@ -423,11 +423,27 @@ fn range_lawless_cmp() {
     let ranges = (0..CYCLE.len())
         .map(|offset| tree.range(cycling_cmp(offset)))
         .chain(iter::once(tree.range(flipping_cmp())));
-    for range in ranges {
-        let items = range_traversals(range);
+    for mut range in ranges {
+        let items = range_traversals(range.clone());
         for pair in items.windows(2) {
             assert!(pair[0] < pair[1], "items are strictly ascending");
         }
+
+        let third = items.len() / 3;
+        let mut calls = 0;
+        let front = range.split_off_front_while(|_| {
+            calls += 1;
+            calls <= third
+        });
+        calls = 0;
+        let back = range.split_off_back_while(|_| {
+            calls += 1;
+            calls <= third
+        });
+        let back_start = items.len() - third;
+        assert_eq!(range_traversals(front), items[..third]);
+        assert_eq!(range_traversals(range), items[third..back_start]);
+        assert_eq!(range_traversals(back), items[back_start..]);
     }
     check(&tree);
 }
@@ -694,6 +710,56 @@ impl BTreeMachine {
         assert_eq!(range.clone().last(), expected.last().copied());
         assert_eq!(format!("{range:?}"), format!("{expected:?}"));
         assert_eq!(range_traversals(range), expected);
+    }
+
+    #[rule]
+    fn range_split_off_while(&mut self, tc: TestCase) {
+        let start = draw_bound(&tc, &self.naive);
+        let end = draw_bound(&tc, &self.naive);
+        let mut expected: VecDeque<&u32> = self
+            .naive
+            .iter()
+            .filter(|value| (start, end).contains(value))
+            .collect();
+        let mut range = self.tree.range(bounds_cmp(start, end));
+
+        // Start from a range that has already been iterated over from either
+        // end.
+        for _ in 0..tc.draw(gs::integers::<usize>().max_value(20)) {
+            if tc.draw(gs::booleans()) {
+                assert_eq!(range.next(), expected.pop_front());
+            } else {
+                assert_eq!(range.next_back(), expected.pop_back());
+            }
+        }
+
+        let modulo = tc.draw(gs::integers::<u32>().min_value(1).max_value(40));
+        let mut called_with = Vec::new();
+        let pred = |value| {
+            called_with.push(value);
+            value % modulo != 0
+        };
+
+        let expected = Vec::from(expected);
+        let from_front = tc.draw(gs::booleans());
+        let (front, back, split) = if from_front {
+            let front = range.split_off_front_while(pred);
+            let split = expected.iter().position(|value| **value % modulo == 0);
+            (front, range, split.unwrap_or(expected.len()))
+        } else {
+            let back = range.split_off_back_while(pred);
+            let last = expected.iter().rposition(|value| **value % modulo == 0);
+            (range, back, last.map_or(0, |last| last + 1))
+        };
+        assert_eq!(range_traversals(front), expected[..split]);
+        assert_eq!(range_traversals(back), expected[split..]);
+
+        let expected_calls: Vec<&u32> = if from_front {
+            expected[..expected.len().min(split + 1)].to_vec()
+        } else {
+            expected[split.saturating_sub(1)..].iter().rev().copied().collect()
+        };
+        assert_eq!(called_with, expected_calls);
     }
 
     #[rule]
