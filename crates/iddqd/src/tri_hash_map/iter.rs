@@ -17,7 +17,7 @@ use core::{hash::BuildHasher, iter::FusedIterator};
 /// [`TriHashMap`]: crate::TriHashMap
 /// [`TriHashMap::iter`]: crate::TriHashMap::iter
 /// [`HashMap`]: std::collections::HashMap
-#[derive(Clone, Debug, Default)]
+#[derive(Debug)]
 pub struct Iter<'a, T: TriHashItem> {
     inner: item_set::Values<'a, T>,
 }
@@ -25,6 +25,22 @@ pub struct Iter<'a, T: TriHashItem> {
 impl<'a, T: TriHashItem> Iter<'a, T> {
     pub(crate) fn new<A: Allocator>(items: &'a ItemSet<T, A>) -> Self {
         Self { inner: items.values() }
+    }
+}
+
+// `Clone` and `Default` aren't derived because that would require `T: Clone`
+// and `T: Default`.
+impl<T: TriHashItem> Clone for Iter<'_, T> {
+    #[inline]
+    fn clone(&self) -> Self {
+        Self { inner: self.inner.clone() }
+    }
+}
+
+impl<T: TriHashItem> Default for Iter<'_, T> {
+    #[inline]
+    fn default() -> Self {
+        Self { inner: item_set::Values::default() }
     }
 }
 

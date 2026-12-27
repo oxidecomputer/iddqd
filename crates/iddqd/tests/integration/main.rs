@@ -2,6 +2,7 @@ mod bi_hash_map;
 mod hegel_support;
 mod id_hash_map;
 mod id_ord_map;
+mod iter_bounds;
 #[cfg(feature = "default-hasher")]
 mod pathological;
 #[cfg(feature = "schemars08")]
