@@ -9,6 +9,8 @@
 
 ### Changed
 
+- The `Iter` types for all maps, as well as `id_ord_map::Range`, now implement `Clone` even if the item type doesn't. Similarly, the `Iter` types for `IdHashMap`, `BiHashMap` and `TriHashMap` now implement `Default` even if the item type doesn't.
+
 - `IdOrdMap`'s `VacantEntry::insert`, `insert_ref` and `insert_entry` now panic if the value's key hashes differently from the key passed into `IdOrdMap::entry`. Also applies to the `Entry::or_insert` family of methods.
 
   This brings `IdOrdMap`'s behavior in line with `IdHashMap` and `BiHashMap`. (We're not treating this as a breaking change because the requirement was already documented.)

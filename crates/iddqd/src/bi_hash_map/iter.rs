@@ -17,7 +17,7 @@ use core::{hash::BuildHasher, iter::FusedIterator};
 /// [`BiHashMap`]: crate::BiHashMap
 /// [`BiHashMap::iter`]: crate::BiHashMap::iter
 /// [`HashMap`]: std::collections::HashMap
-#[derive(Clone, Debug, Default)]
+#[derive(Debug)]
 pub struct Iter<'a, T: BiHashItem> {
     inner: item_set::Values<'a, T>,
 }
@@ -25,6 +25,22 @@ pub struct Iter<'a, T: BiHashItem> {
 impl<'a, T: BiHashItem> Iter<'a, T> {
     pub(crate) fn new<A: Allocator>(items: &'a ItemSet<T, A>) -> Self {
         Self { inner: items.values() }
+    }
+}
+
+// `Clone` and `Default` aren't derived because that would require `T: Clone`
+// and `T: Default`.
+impl<T: BiHashItem> Clone for Iter<'_, T> {
+    #[inline]
+    fn clone(&self) -> Self {
+        Self { inner: self.inner.clone() }
+    }
+}
+
+impl<T: BiHashItem> Default for Iter<'_, T> {
+    #[inline]
+    fn default() -> Self {
+        Self { inner: item_set::Values::default() }
     }
 }
 

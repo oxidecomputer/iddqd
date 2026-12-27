@@ -13,7 +13,7 @@ use core::iter::FusedIterator;
 ///
 /// [`IdOrdMap`]: crate::IdOrdMap
 /// [`IdOrdMap::iter`]: crate::IdOrdMap::iter
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Iter<'a, T: IdOrdItem> {
     items: &'a ItemSet<T, Global>,
     iter: btree_table::Iter<'a>,
@@ -25,6 +25,14 @@ impl<'a, T: IdOrdItem> Iter<'a, T> {
         tables: &'a IdOrdMapTables,
     ) -> Self {
         Self { items, iter: tables.key_to_item.iter() }
+    }
+}
+
+// This isn't derived because that would require `T: Clone`.
+impl<T: IdOrdItem> Clone for Iter<'_, T> {
+    #[inline]
+    fn clone(&self) -> Self {
+        Self { items: self.items, iter: self.iter.clone() }
     }
 }
 
@@ -123,7 +131,7 @@ impl<'a, T: IdOrdItem> FusedIterator for IterMut<'a, T> {}
 /// [`range`]: crate::IdOrdMap::range
 /// [`range_by`]: crate::IdOrdMap::range_by
 /// [`IdOrdMap`]: crate::IdOrdMap
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Range<'a, T: IdOrdItem> {
     items: &'a ItemSet<T, Global>,
     iter: btree_table::Range<'a>,
@@ -135,6 +143,14 @@ impl<'a, T: IdOrdItem> Range<'a, T> {
         iter: btree_table::Range<'a>,
     ) -> Self {
         Self { items, iter }
+    }
+}
+
+// This isn't derived because that would require `T: Clone`.
+impl<T: IdOrdItem> Clone for Range<'_, T> {
+    #[inline]
+    fn clone(&self) -> Self {
+        Self { items: self.items, iter: self.iter.clone() }
     }
 }
 
