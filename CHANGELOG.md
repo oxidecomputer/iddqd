@@ -17,6 +17,10 @@
 
 - The `Iter` types for all maps, as well as `id_ord_map::Range`, now implement `Clone` even if the item type doesn't. Similarly, the `Iter` types for `IdHashMap`, `BiHashMap` and `TriHashMap` now implement `Default` even if the item type doesn't.
 
+- `id_ord_map::RefMut` now only hashes the item's key if the item is mutated. Previously, it always hashed the key twice, even if the item was only read. For example, `map.retain(|item| item.value > 30)` no longer hashes any keys.
+
+  As a result, `RefMut` no longer detects a key that's changed through interior mutability while the item is only read.
+
 - `IdOrdMap`'s `VacantEntry::insert`, `insert_ref` and `insert_entry` now panic if the value's key hashes differently from the key passed into `IdOrdMap::entry`. Also applies to the `Entry::or_insert` family of methods.
 
   This brings `IdOrdMap`'s behavior in line with `IdHashMap` and `BiHashMap`. (We're not treating this as a breaking change because the requirement was already documented.)

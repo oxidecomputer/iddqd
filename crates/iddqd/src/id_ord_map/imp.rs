@@ -788,7 +788,7 @@ impl<T: IdOrdItem> IdOrdMap<T> {
                 |index| self.items[index].key(),
             )
         };
-        RangeMut::new(&mut self.items, &self.tables, iter)
+        RangeMut::new(&mut self.items, iter)
     }
 
     /// Constructs a double-ended iterator over a sub-range of items in the map,
@@ -990,7 +990,7 @@ impl<T: IdOrdItem> IdOrdMap<T> {
             .tables
             .key_to_item
             .range_by(|index| cmp(CmpKey::new(self.items[index].key())));
-        RangeMut::new(&mut self.items, &self.tables, iter)
+        RangeMut::new(&mut self.items, iter)
     }
 
     /// Splits the map into runs of consecutive items, and returns an iterator
@@ -1852,10 +1852,7 @@ impl<T: IdOrdItem> IdOrdMap<T> {
                 let item = items
                     .get_mut(index)
                     .expect("all indexes are present in self.items");
-                // Use T::key(item) rather than item.key() to force the key
-                // trait function to be called for T rather than &mut T.
-                let hash = MapBTreeTable::compute_hash(T::key(item));
-                f(RefMut::new(hash, item))
+                f(RefMut::new(item))
             };
 
             if retain {
@@ -1920,8 +1917,7 @@ impl<T: IdOrdItem> IdOrdMap<T> {
         index: ItemIndex,
     ) -> Option<RefMut<'a, T>> {
         let item = self.items.get_mut(index)?;
-        let hash = self.tables.make_hash(item);
-        Some(RefMut::new(hash, item))
+        Some(RefMut::new(item))
     }
 
     pub(super) fn insert_unique_impl(

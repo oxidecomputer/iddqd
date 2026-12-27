@@ -72,7 +72,6 @@ impl<T: IdOrdItem> FusedIterator for Iter<'_, T> {}
 #[derive(Debug)]
 pub struct IterMut<'a, T: IdOrdItem> {
     items: ItemSlotsPtr<'a, T>,
-    tables: &'a IdOrdMapTables,
     iter: btree_table::Iter<'a>,
 }
 
@@ -83,7 +82,6 @@ impl<'a, T: IdOrdItem> IterMut<'a, T> {
     ) -> Self {
         Self {
             items: ItemSlotsPtr::new(items.slots_mut()),
-            tables,
             iter: tables.key_to_item.iter(),
         }
     }
@@ -105,7 +103,7 @@ impl<'a, T: IdOrdItem> Iterator for IterMut<'a, T> {
         //
         // The user's `Ord` is not called at any point, since iteration is
         // structural.
-        Some(unsafe { ref_mut_at(&mut self.items, self.tables, index) })
+        Some(unsafe { ref_mut_at(&mut self.items, index) })
     }
 
     #[inline]
@@ -475,7 +473,6 @@ impl<T: IdOrdItem> Clone for RemainingItems<'_, T> {
 #[derive(Debug)]
 pub struct RangeMut<'a, T: IdOrdItem> {
     items: ItemSlotsPtr<'a, T>,
-    tables: &'a IdOrdMapTables,
     iter: btree_table::Range<'a>,
 }
 
@@ -486,10 +483,9 @@ impl<'a, T: IdOrdItem> RangeMut<'a, T> {
     // before any `RefMut` exists.
     pub(super) fn new(
         items: &'a mut ItemSet<T, Global>,
-        tables: &'a IdOrdMapTables,
         iter: btree_table::Range<'a>,
     ) -> Self {
-        Self { items: ItemSlotsPtr::new(items.slots_mut()), tables, iter }
+        Self { items: ItemSlotsPtr::new(items.slots_mut()), iter }
     }
 }
 
@@ -511,7 +507,7 @@ impl<'a, T: IdOrdItem> Iterator for RangeMut<'a, T> {
         //
         // The user's `Ord` or comparator closure is not called at any point,
         // since iteration is structural.
-        Some(unsafe { ref_mut_at(&mut self.items, self.tables, index) })
+        Some(unsafe { ref_mut_at(&mut self.items, index) })
     }
 
     #[inline]
@@ -526,7 +522,7 @@ impl<'a, T: IdOrdItem> DoubleEndedIterator for RangeMut<'a, T> {
         let &index = self.iter.next_back()?;
 
         // SAFETY: See the safety comment on `next`.
-        Some(unsafe { ref_mut_at(&mut self.items, self.tables, index) })
+        Some(unsafe { ref_mut_at(&mut self.items, index) })
     }
 }
 
@@ -534,9 +530,6 @@ impl<'a, T: IdOrdItem> DoubleEndedIterator for RangeMut<'a, T> {
 impl<'a, T: IdOrdItem> FusedIterator for RangeMut<'a, T> {}
 
 /// Returns a `RefMut` to the item at `index`.
-///
-/// This calls the user's `key()` and `Hash` on the returned item, to record
-/// its key's hash. Nothing else refers to that item yet.
 ///
 /// # Panics
 ///
@@ -551,14 +544,12 @@ impl<'a, T: IdOrdItem> FusedIterator for RangeMut<'a, T> {}
 #[inline]
 unsafe fn ref_mut_at<'a, T: IdOrdItem>(
     items: &mut ItemSlotsPtr<'a, T>,
-    tables: &'a IdOrdMapTables,
     index: ItemIndex,
 ) -> RefMut<'a, T> {
     // SAFETY: The caller is required to pass in each index at most once for the
     // lifetime of `items`. This is exactly what `get_mut` requires.
     let item: &'a mut T = unsafe { items.get_mut(index) };
-    let hash = tables.make_hash(item);
-    RefMut::new(hash, item)
+    RefMut::new(item)
 }
 
 /// An iterator over the elements of a [`IdOrdMap`] by ownership.

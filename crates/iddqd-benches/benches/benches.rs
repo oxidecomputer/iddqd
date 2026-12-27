@@ -23,8 +23,8 @@
 //!   state. For `IdOrdMap` this exercises the entry API's key-change check.
 //! * `insert_entry/...` — pre-fill, then remove + reinsert the same key via
 //!   `entry(key).insert_entry(...)` at steady state.
-//! * `retain/...` — pre-fill, then retain every other item. For `IdOrdMap`
-//!   this exercises the per-item key-change check on the `retain` path.
+//! * `retain/...` — pre-fill, then retain every other item. The items are only
+//!   read, so `IdOrdMap` doesn't check for key changes.
 //!
 //! # Large records
 //!
