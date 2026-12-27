@@ -2851,10 +2851,21 @@ impl<T: TriHashItem, S: Clone + BuildHasher, A: Allocator> TriHashMap<T, S, A> {
         let key2 = value.key2();
         let key3 = value.key3();
 
-        let index1 = self.find1_index(&key1);
-        let index2 = self.find2_index(&key2);
-        let index3 = self.find3_index(&key3);
         let hashes = self.tables.make_hashes_for_keys::<T>(&key1, &key2, &key3);
+        let [hash1, hash2, hash3] = &hashes;
+
+        let index1 = self
+            .tables
+            .k1_to_item
+            .find_index(hash1, &key1, |index| self.items[index].key1());
+        let index2 = self
+            .tables
+            .k2_to_item
+            .find_index(hash2, &key2, |index| self.items[index].key2());
+        let index3 = self
+            .tables
+            .k3_to_item
+            .find_index(hash3, &key3, |index| self.items[index].key3());
 
         let duplicates = PreparedDuplicate::from_indexes(
             [index1, index2, index3],

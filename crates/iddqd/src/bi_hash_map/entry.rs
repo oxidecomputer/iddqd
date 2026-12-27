@@ -312,7 +312,7 @@ impl<'a, T: BiHashItem, S: Clone + BuildHasher, A: Allocator>
         if !self.hashes[1].is_same_hash(state, value.key2()) {
             panic!("key2 hashes do not match");
         }
-        let Ok(index) = map.insert_unique_impl(value) else {
+        let Ok(index) = map.insert_unique_impl(value, self.hashes) else {
             panic!("key already present in map");
         };
         &map.items[index]
@@ -340,7 +340,8 @@ impl<'a, T: BiHashItem, S: Clone + BuildHasher, A: Allocator>
         // build the `RefMut` from the hashes checked above rather than hashing
         // the keys again.
         let state = state.clone();
-        let Ok(index) = map.insert_unique_impl(value) else {
+        let Ok(index) = map.insert_unique_impl(value, self.hashes.clone())
+        else {
             panic!("key already present in map");
         };
         RefMut::new(state, self.hashes, &mut map.items[index])
@@ -363,7 +364,7 @@ impl<'a, T: BiHashItem, S: Clone + BuildHasher, A: Allocator>
         if !self.hashes[1].is_same_hash(state, value.key2()) {
             panic!("key2 hashes do not match");
         }
-        let Ok(index) = self.map.insert_unique_impl(value) else {
+        let Ok(index) = self.map.insert_unique_impl(value, self.hashes) else {
             panic!("key already present in map");
         };
         OccupiedEntry::new(self.map, BiEntryIndexes::Unique(index))

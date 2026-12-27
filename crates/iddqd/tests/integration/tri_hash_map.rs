@@ -13,7 +13,7 @@ use iddqd_test_utils::{
     naive_map::NaiveMap,
     test_item::{
         Alloc, HashBuilder, ItemMap, TestItem, TestKey1, TestKey2, TestKey3,
-        assert_iter_eq,
+        assert_iter_eq, hash_count,
     },
 };
 use std::{
@@ -717,6 +717,16 @@ fn from_iter_unique_keys_match_distinct_items_reports_all() {
             .unwrap_err();
     assert_eq!(error.new_item(), &new_item);
     assert_eq!(error.duplicates(), &[a, b, c]);
+}
+
+#[test]
+fn insert_hashes_each_key_once() {
+    let mut map = TriHashMap::<TestItem, HashBuilder, Alloc>::make_new();
+    let item1 = TestItem::new(1, 'a', "x", "v");
+    let item2 = TestItem::new(2, 'b', "y", "w");
+
+    assert_eq!(hash_count(|| map.insert_unique(item1).unwrap()), 3);
+    assert_eq!(hash_count(|| map.insert_overwrite(item2)), 3);
 }
 
 #[test]
