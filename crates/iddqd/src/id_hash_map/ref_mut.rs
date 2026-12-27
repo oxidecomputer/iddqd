@@ -8,20 +8,25 @@ use core::{
 /// A mutable reference to an [`IdHashMap`] item.
 ///
 /// This is a wrapper around a `&mut T` that panics when dropped, if the
-/// borrowed value's keys have changed since the wrapper was created.
+/// borrowed value's key has changed since the value was first mutated through
+/// the wrapper.
 ///
 /// # Change detection
 ///
 /// It is illegal to change the key of a borrowed `&mut T`. `RefMut` attempts to
 /// enforce this invariant.
 ///
-/// `RefMut` stores the `Hash` output of the key at creation time, and
-/// recomputes this hash when it is dropped or when [`Self::into_ref`] is
-/// called. If a key changes, there's a small but non-negligible chance that its
-/// hash value stays the same[^collision-chance]. In that case, as long as the
-/// new key is not the same as another existing one, internal invariants are not
-/// violated and the [`IdHashMap`] will continue to work correctly. (But don't
-/// rely on this!)
+/// `RefMut` stores the `Hash` output of the key when the value is first
+/// borrowed mutably, and recomputes the hash when it is dropped or when
+/// [`Self::into_ref`] is called. If the value is only read, then the key isn't
+/// hashed. This means that `RefMut` doesn't notice if a key is changed through
+/// interior mutability, unless the value is also borrowed mutably first.
+///
+/// If a key changes, there's a small but non-negligible chance that its hash
+/// value stays the same[^collision-chance]. In that case, as long as the new key
+/// is not the same as another existing one, internal invariants are not violated
+/// and the [`IdHashMap`] will continue to work correctly. (But don't rely on
+/// this!)
 ///
 /// It is also possible to deliberately write pathological `Hash`
 /// implementations that collide more often. (Don't do this either.)
@@ -52,17 +57,23 @@ pub struct RefMut<
 }
 
 impl<'a, T: IdHashItem, S: Clone + BuildHasher> RefMut<'a, T, S> {
-    pub(super) fn new(state: S, hash: MapHash, borrowed: &'a mut T) -> Self {
-        Self { inner: Some(RefMutInner { state, hash, borrowed }) }
+    pub(super) fn new(state: S, borrowed: &'a mut T) -> Self {
+        Self { inner: Some(RefMutInner { state, hash: None, borrowed }) }
     }
 
     /// Borrows self into a shorter-lived `RefMut`.
     ///
-    /// This `RefMut` will also check hash equality on drop.
+    /// This `RefMut` will also check hash equality on drop, if the value has been
+    /// mutated through it or through `self`.
     pub fn reborrow(&mut self) -> RefMut<'_, T, S> {
         let inner = self.inner.as_mut().unwrap();
-        let borrowed = &mut *inner.borrowed;
-        RefMut::new(inner.state.clone(), inner.hash.clone(), borrowed)
+        RefMut {
+            inner: Some(RefMutInner {
+                state: inner.state.clone(),
+                hash: inner.hash.clone(),
+                borrowed: &mut *inner.borrowed,
+            }),
+        }
     }
 
     /// Converts this `RefMut` into a `&'a T`.
@@ -90,7 +101,13 @@ impl<T: IdHashItem, S: Clone + BuildHasher> Deref for RefMut<'_, T, S> {
 
 impl<T: IdHashItem, S: Clone + BuildHasher> DerefMut for RefMut<'_, T, S> {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        self.inner.as_mut().unwrap().borrowed
+        let inner = self.inner.as_mut().unwrap();
+        // Use `T::key(..)` rather than `.key()` to force the key trait function
+        // to be called for `T` rather than `&mut T`.
+        inner.hash.get_or_insert_with(|| {
+            MapHash::compute(&inner.state, T::key(inner.borrowed))
+        });
+        inner.borrowed
     }
 }
 
@@ -109,13 +126,17 @@ impl<T: IdHashItem + fmt::Debug, S: Clone + BuildHasher> fmt::Debug
 
 struct RefMutInner<'a, T: IdHashItem, S> {
     state: S,
-    hash: MapHash,
+    // The key's hash before any changes, or `None` if the value hasn't been
+    // borrowed mutably yet.
+    hash: Option<MapHash>,
     borrowed: &'a mut T,
 }
 
 impl<'a, T: IdHashItem, S: BuildHasher> RefMutInner<'a, T, S> {
     fn into_ref(self) -> &'a T {
-        if !self.hash.is_same_hash(&self.state, self.borrowed.key()) {
+        if let Some(hash) = self.hash
+            && !hash.is_same_hash(&self.state, self.borrowed.key())
+        {
             panic!("key changed during RefMut borrow");
         }
 

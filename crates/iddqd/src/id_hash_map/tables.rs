@@ -47,11 +47,6 @@ impl<S: BuildHasher, A: Allocator> IdHashMapTables<S, A> {
         Ok(())
     }
 
-    pub(super) fn make_hash<T: IdHashItem>(&self, item: &T) -> MapHash {
-        let k1 = item.key();
-        self.key_to_item.compute_hash(&self.state, k1)
-    }
-
     pub(super) fn make_key_hash<T: IdHashItem>(
         &self,
         key: &T::Key<'_>,
