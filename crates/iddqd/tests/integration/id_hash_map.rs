@@ -12,6 +12,7 @@ use iddqd_test_utils::{
     naive_map::NaiveMap,
     test_item::{
         Alloc, HashBuilder, ItemMap, TestItem, TestKey1, assert_iter_eq,
+        hash_count,
     },
 };
 use std::{
@@ -548,6 +549,47 @@ fn get_mut_panics_if_key_changes() {
     let mut map = IdHashMap::<TestItem, HashBuilder, Alloc>::make_new();
     map.insert_unique(TestItem::new(128, 'b', "y", "x")).unwrap();
     map.get_mut(TestKey1::new(&128)).unwrap().key1 = 2;
+}
+
+#[test]
+#[should_panic(expected = "key changed during RefMut borrow")]
+fn into_ref_panics_if_key_changes() {
+    let mut map = IdHashMap::<TestItem, HashBuilder, Alloc>::make_new();
+    map.insert_unique(TestItem::new(128, 'b', "y", "x")).unwrap();
+    let mut item = map.get_mut(TestKey1::new(&128)).unwrap();
+    item.key1 = 2;
+    item.into_ref();
+}
+
+#[test]
+#[should_panic(expected = "key changed during RefMut borrow")]
+fn reborrow_panics_if_key_changes() {
+    let mut map = IdHashMap::<TestItem, HashBuilder, Alloc>::make_new();
+    map.insert_unique(TestItem::new(128, 'b', "y", "x")).unwrap();
+    map.get_mut(TestKey1::new(&128)).unwrap().reborrow().key1 = 2;
+}
+
+#[test]
+fn ref_mut_only_hashes_key_on_mutation() {
+    let mut map = IdHashMap::<TestItem, HashBuilder, Alloc>::make_new();
+    map.insert_unique(TestItem::new(1, 'a', "x", "v")).unwrap();
+    map.insert_unique(TestItem::new(2, 'b', "y", "w")).unwrap();
+
+    assert_eq!(hash_count(|| map.iter_mut().for_each(drop)), 0);
+    assert_eq!(hash_count(|| map.retain(|item| item.key1 == 1)), 0);
+
+    // `get_mut` always hashes the key once, to look it up.
+    let count =
+        hash_count(|| map.get_mut(TestKey1::new(&1)).unwrap().value.len());
+    assert_eq!(count, 1);
+
+    // The key is hashed before the first change, and again on drop.
+    let count = hash_count(|| {
+        let mut item = map.get_mut(TestKey1::new(&1)).unwrap();
+        item.value.push('1');
+        item.value.push('2');
+    });
+    assert_eq!(count, 3);
 }
 
 #[test]
@@ -1162,13 +1204,18 @@ mod proptest_panic_safety {
             let modulo =
                 tc.draw(gs::integers::<u32>().min_value(1).max_value(3));
             let keep = tc.draw(gs::booleans());
+            // `RefMut` only calls `key` and `Hash` once the item is mutated.
+            let mutate = tc.draw(gs::booleans());
             self.armed_op(
                 &tc,
                 "retain_modulo",
                 // `retain_modulo` loops over per-step atomic operations.
                 PanicSafety::StepAtomic,
                 |map| {
-                    map.retain(|item| {
+                    map.retain(|mut item| {
+                        if mutate {
+                            let _: &mut PanickyHashItem = &mut item;
+                        }
                         let matches = item.key % modulo == rem;
                         if keep { matches } else { !matches }
                     });

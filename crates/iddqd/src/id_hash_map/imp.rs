@@ -1411,10 +1411,7 @@ impl<T: IdHashItem, S: Clone + BuildHasher, A: Allocator> IdHashMap<T, S, A> {
                 let item = items
                     .get_mut(index)
                     .expect("all indexes are present in self.items");
-                // Use T::key(item) rather than item.key() to force the key
-                // trait function to be called for T rather than &mut T.
-                let hash = MapHash::compute(&hash_state, T::key(item));
-                f(RefMut::new(hash_state.clone(), hash, item))
+                f(RefMut::new(hash_state.clone(), item))
             };
 
             if retain {
@@ -1456,10 +1453,6 @@ impl<T: IdHashItem, S: Clone + BuildHasher, A: Allocator> IdHashMap<T, S, A> {
         self.find_index(&key)
     }
 
-    fn make_hash(&self, item: &T) -> MapHash {
-        self.tables.make_hash(item)
-    }
-
     fn make_key_hash(&self, key: &T::Key<'_>) -> MapHash {
         self.tables.make_key_hash::<T>(key)
     }
@@ -1473,9 +1466,8 @@ impl<T: IdHashItem, S: Clone + BuildHasher, A: Allocator> IdHashMap<T, S, A> {
         index: ItemIndex,
     ) -> Option<RefMut<'_, T, S>> {
         let state = self.tables.state.clone();
-        let hashes = self.make_hash(&self.items[index]);
         let item = &mut self.items[index];
-        Some(RefMut::new(state, hashes, item))
+        Some(RefMut::new(state, item))
     }
 
     pub(super) fn insert_unique_impl(

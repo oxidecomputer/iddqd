@@ -106,8 +106,7 @@ impl<'a, T: IdHashItem, S: Clone + BuildHasher, A: Allocator> Iterator
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         let next = self.inner.next()?;
-        let hashes = self.tables.make_hash(next);
-        Some(RefMut::new(self.tables.state.clone(), hashes, next))
+        Some(RefMut::new(self.tables.state.clone(), next))
     }
 
     #[inline]
