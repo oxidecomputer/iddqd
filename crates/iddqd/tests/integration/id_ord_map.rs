@@ -632,6 +632,60 @@ impl IdOrdMapMachine {
     }
 
     #[rule]
+    fn chunk_by_key(&mut self, tc: TestCase) {
+        // If the divisor is 1, then every item is in its own chunk. The modulus
+        // makes some chunk keys appear more than once in the map.
+        let divisor = tc.draw(gs::integers::<u8>().min_value(1).max_value(32));
+        let modulus = tc.draw(gs::integers::<u8>().min_value(1).max_value(4));
+        let directions = draw_directions(&tc);
+        let chunk_directions = draw_directions(&tc);
+        let chunk_key = |item: &TestItem| item.key1 / divisor % modulus;
+
+        let mut naive_items = self.naive.iter().collect::<Vec<_>>();
+        naive_items.sort_by(|a, b| a.key().cmp(&b.key()));
+        let mut expected: VecDeque<_> =
+            naive_items.chunk_by(|a, b| chunk_key(a) == chunk_key(b)).collect();
+
+        let mut chunks = self.map.chunk_by_key(chunk_key);
+        for direction in chunk_directions.iter().cycle() {
+            let items_left = expected.iter().map(|chunk| chunk.len()).sum();
+            assert_eq!(
+                chunks.size_hint(),
+                (usize::from(items_left > 0), Some(items_left)),
+            );
+            let last = chunks.clone().last();
+            assert_eq!(
+                last.map(|(key, chunk)| (key, chunk.collect::<Vec<_>>())),
+                expected
+                    .back()
+                    .map(|chunk| (chunk_key(chunk[0]), chunk.to_vec())),
+            );
+
+            let (chunk, expected_chunk) = match direction {
+                Direction::Front => (chunks.next(), expected.pop_front()),
+                Direction::Back => (chunks.next_back(), expected.pop_back()),
+            };
+            let Some((key, chunk)) = chunk else {
+                assert_eq!(expected_chunk, None, "chunk_by_key ended early");
+                break;
+            };
+            let expected_chunk =
+                expected_chunk.expect("chunk_by_key yields no extra chunks");
+            assert_eq!(key, chunk_key(expected_chunk[0]));
+            walk_range(
+                chunk,
+                &directions,
+                expected_chunk.iter().copied().collect(),
+            );
+        }
+        assert!(chunks.next().is_none(), "chunk_by_key is fused (next)");
+        assert!(
+            chunks.next_back().is_none(),
+            "chunk_by_key is fused (next_back)"
+        );
+    }
+
+    #[rule]
     fn chunk_by(&mut self, tc: TestCase) {
         let max_gap = tc.draw(gs::integers::<u8>().max_value(8));
         let directions = draw_directions(&tc);

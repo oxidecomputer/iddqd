@@ -74,6 +74,7 @@ fn shared_iterators_do_not_add_bounds_on_items() {
     assert_clone::<id_ord_map::Iter<'_, Item>>();
     assert_clone::<id_ord_map::Range<'_, Item>>();
     assert_clone::<id_ord_map::ChunkBy<'_, Item, fn(&Item, &Item) -> bool>>();
+    assert_clone::<id_ord_map::ChunkByKey<'_, Item, fn(&Item) -> u32>>();
 
     assert_default::<id_hash_map::Iter<'_, Item>>();
     assert_default::<bi_hash_map::Iter<'_, Item>>();

@@ -126,8 +126,8 @@ impl<'a, T: IdOrdItem> FusedIterator for IterMut<'a, T> {}
 /// An iterator over a sub-range of items in an [`IdOrdMap`].
 ///
 /// This `struct` is created by the [`range`] and [`range_by`] methods on
-/// [`IdOrdMap`], and is returned by the [`ChunkBy`] iterator. See their
-/// documentation for more.
+/// [`IdOrdMap`], and is returned by the [`ChunkBy`] and [`ChunkByKey`]
+/// iterators. See their documentation for more.
 ///
 /// [`range`]: crate::IdOrdMap::range
 /// [`range_by`]: crate::IdOrdMap::range_by
@@ -272,6 +272,111 @@ impl<T: IdOrdItem, F> FusedIterator for ChunkBy<'_, T, F> where
 {
 }
 
+/// An iterator over runs of consecutive items in an [`IdOrdMap`], along with
+/// the key that each run shares.
+///
+/// This iterator returns each run as a `(K, Range)` pair.
+///
+/// This `struct` is created by the [`chunk_by_key`] method on [`IdOrdMap`]. For
+/// more details, see its documentation.
+///
+/// [`IdOrdMap`]: crate::IdOrdMap
+/// [`chunk_by_key`]: crate::IdOrdMap::chunk_by_key
+pub struct ChunkByKey<'a, T: IdOrdItem, F> {
+    remaining: RemainingItems<'a, T>,
+    chunk_key: F,
+}
+
+impl<'a, T: IdOrdItem, F> ChunkByKey<'a, T, F> {
+    pub(super) fn new(
+        items: &'a ItemSet<T, Global>,
+        iter: btree_table::Range<'a>,
+        chunk_key: F,
+    ) -> Self {
+        Self { remaining: RemainingItems::new(items, iter), chunk_key }
+    }
+}
+
+// This isn't derived because that would require `T: Clone`.
+impl<T: IdOrdItem, F: Clone> Clone for ChunkByKey<'_, T, F> {
+    fn clone(&self) -> Self {
+        Self {
+            remaining: self.remaining.clone(),
+            chunk_key: self.chunk_key.clone(),
+        }
+    }
+}
+
+impl<T: IdOrdItem + fmt::Debug, F> fmt::Debug for ChunkByKey<'_, T, F> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ChunkByKey")
+            .field("remaining", &self.remaining.items)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'a, T: IdOrdItem, K, F> Iterator for ChunkByKey<'a, T, F>
+where
+    K: PartialEq,
+    F: FnMut(&'a T) -> K,
+{
+    type Item = (K, Range<'a, T>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let mut key = None;
+        let chunk = self.remaining.split_off_front_while(|item| {
+            let item_key = (self.chunk_key)(item);
+            match &key {
+                Some(key) => *key == item_key,
+                None => {
+                    key = Some(item_key);
+                    true
+                }
+            }
+        })?;
+        Some((key.expect("a chunk has at least one item"), chunk))
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.remaining.size_hint()
+    }
+
+    #[inline]
+    fn last(mut self) -> Option<Self::Item> {
+        self.next_back()
+    }
+}
+
+impl<'a, T: IdOrdItem, K, F> DoubleEndedIterator for ChunkByKey<'a, T, F>
+where
+    K: PartialEq,
+    F: FnMut(&'a T) -> K,
+{
+    fn next_back(&mut self) -> Option<Self::Item> {
+        let mut key = None;
+        let chunk = self.remaining.split_off_back_while(|item| {
+            let item_key = (self.chunk_key)(item);
+            match &key {
+                Some(key) => *key == item_key,
+                None => {
+                    key = Some(item_key);
+                    true
+                }
+            }
+        })?;
+        Some((key.expect("a chunk has at least one item"), chunk))
+    }
+}
+
+// Once there are no items left, `next` keeps returning `None`.
+impl<'a, T: IdOrdItem, K, F> FusedIterator for ChunkByKey<'a, T, F>
+where
+    K: PartialEq,
+    F: FnMut(&'a T) -> K,
+{
+}
+
 /// The items that haven't been returned as part of a chunk yet.
 struct RemainingItems<'a, T: IdOrdItem> {
     items: Range<'a, T>,
@@ -310,6 +415,7 @@ impl<'a, T: IdOrdItem> RemainingItems<'a, T> {
             chunk_len += usize::from(in_chunk);
             in_chunk
         });
+        debug_assert!(chunk_len > 0, "a chunk has at least one item");
         self.len -= chunk_len;
         Some(Range::new(items, iter))
     }
@@ -333,6 +439,7 @@ impl<'a, T: IdOrdItem> RemainingItems<'a, T> {
             chunk_len += usize::from(in_chunk);
             in_chunk
         });
+        debug_assert!(chunk_len > 0, "a chunk has at least one item");
         self.len -= chunk_len;
         Some(Range::new(items, iter))
     }
