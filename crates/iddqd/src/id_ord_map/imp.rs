@@ -874,6 +874,10 @@ impl<T: IdOrdItem> IdOrdMap<T> {
     /// assert_eq!(rack_3, ["a", "m", "z"]);
     /// ```
     ///
+    /// `range_by` is a versatile building block for many kinds of database-like
+    /// queries. For more, see the [`compound-key-queries.rs`] example.
+    ///
+    /// [`compound-key-queries.rs`]: https://github.com/oxidecomputer/iddqd/blob/main/crates/iddqd/examples/compound-key-queries.rs
     /// [`T::Key`]: crate::IdOrdItem::Key
     pub fn range_by<'a, F>(&'a self, mut cmp: F) -> Range<'a, T>
     where
@@ -979,6 +983,11 @@ impl<T: IdOrdItem> IdOrdMap<T> {
     /// assert_eq!(powered_on, [("r3", "a"), ("r3", "m"), ("r3", "z")]);
     /// ```
     ///
+    /// `range_by_mut` is a versatile building block for many kinds of
+    /// database-like queries. For more, see the [`compound-key-queries.rs`]
+    /// example.
+    ///
+    /// [`compound-key-queries.rs`]: https://github.com/oxidecomputer/iddqd/blob/main/crates/iddqd/examples/compound-key-queries.rs
     /// [`T::Key`]: crate::IdOrdItem::Key
     pub fn range_by_mut<F>(&mut self, mut cmp: F) -> RangeMut<'_, T>
     where
@@ -1036,6 +1045,7 @@ impl<T: IdOrdItem> IdOrdMap<T> {
     ///     map.insert_unique(sled).unwrap();
     /// }
     ///
+    /// // Chunk by rack.
     /// let racks: Vec<Vec<_>> = map
     ///     .chunk_by(|a, b| a.rack == b.rack)
     ///     .map(|sleds| sleds.map(|sled| sled.serial.as_str()).collect())
@@ -1043,6 +1053,10 @@ impl<T: IdOrdItem> IdOrdMap<T> {
     /// assert_eq!(racks, [vec!["g"], vec!["a", "m", "z"], vec!["b"]]);
     /// ```
     ///
+    /// `chunk_by` is a versatile building block for many kinds of database-like
+    /// queries. For more, see the [`compound-key-queries.rs`] example.
+    ///
+    /// [`compound-key-queries.rs`]: https://github.com/oxidecomputer/iddqd/blob/main/crates/iddqd/examples/compound-key-queries.rs
     /// [`slice::chunk_by`]: https://doc.rust-lang.org/std/primitive.slice.html#method.chunk_by
     pub fn chunk_by<F>(&self, pred: F) -> ChunkBy<'_, T, F>
     where
@@ -1069,6 +1083,10 @@ impl<T: IdOrdItem> IdOrdMap<T> {
     ///   are next to each other.
     /// * Splitting by `serial` can return the same serial several times, once for
     ///   each rack that has the same serial.
+    ///
+    /// If used with a prefix of the `IdOrdMap`'s key, this is akin to a SQL
+    /// `GROUP BY`, except that it returns each group's items rather than an
+    /// aggregate.
     ///
     /// The iterator is lazy: `chunk_key` is called as each chunk is requested.
     /// It can be called more than once for an item.
@@ -1102,6 +1120,7 @@ impl<T: IdOrdItem> IdOrdMap<T> {
     ///     map.insert_unique(sled).unwrap();
     /// }
     ///
+    /// // Chunk by rack.
     /// let sled_counts: Vec<_> = map
     ///     .chunk_by_key(|sled| sled.rack.as_str())
     ///     .map(|(rack, sleds)| (rack, sleds.count()))
