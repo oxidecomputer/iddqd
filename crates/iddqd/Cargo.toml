@@ -83,6 +83,10 @@ name = "tri-complex"
 required-features = ["default-hasher"]
 
 [[example]]
+name = "compound-key-queries"
+required-features = ["std"]
+
+[[example]]
 name = "schemars-examples"
 required-features = ["default-hasher", "schemars08"]
 
