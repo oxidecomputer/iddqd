@@ -994,7 +994,8 @@ impl<T: IdOrdItem> IdOrdMap<T> {
         F: for<'k> FnMut(CmpKey<'k, T>) -> Ordering,
     {
         // The `for<'k>` bound on `F` stops `cmp` from holding on to a key that
-        // borrows an item, which `RangeMut` later hands out mutably.
+        // borrows an item, which `RangeMut` later hands out mutably. (This is
+        // enforced by the borrow checker -- do not attempt to bypass it!)
         let iter = self
             .tables
             .key_to_item
